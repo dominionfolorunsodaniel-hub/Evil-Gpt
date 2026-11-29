@@ -26,6 +26,15 @@ Flask + Postgres + Groq. This is the upgraded version of Evil GPT. Every origina
 - Admin page title and responsive admin-tool styling updated.
 - Validation performed: Python syntax compilation (`app.py`) and JavaScript syntax check (`static/script.js`).
 
+## Developer API keys, free trial and tests
+
+- Keys look like `vy-...` and work with OpenAI SDKs (`/v1/chat/completions`, `/v1/models`). Every key expires: 7, 30 (default) or 60 days, never longer, admin included.
+- A person's first key starts a 30-day free trial (`API_TRIAL_DAYS`). After that the key is paused until they recharge at least `API_MIN_TOPUP_NGN` (2,000 naira by default).
+- Set `API_TRIAL_DAILY_REQUESTS` and `API_TRIAL_MAX_TOKENS` to cap what the free trial can cost you.
+- Deep mode streams live. Set `DEEP_REVIEW_PASS=1` to bring back the draft-then-rewrite pass (slower, about double the cost).
+- Run the tests: `pip install -r requirements-dev.txt` then `pytest`.
+- Older release notes live in `docs/changelog/`.
+
 ## Gifts, rewards, support and notifications
 
 - Admin Center → Gifts & reward requests lets an administrator gift a paid plan by username/email for 1–365 days; gifts are logged and notify the recipient.
