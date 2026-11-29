@@ -1,0 +1,37 @@
+Batch 44 (includes everything from batch 43) - API keys expire, free trial, security hardening, earlier upgrades
+API keys
+- Every key now expires. Choices: 7, 30 (default) or 60 days. "Never" and anything over 60 are refused on the server, for the admin too.
+- Keys made before this rule get one last 60 days from the first start, then stop. Create a new key before then.
+- A person's FIRST key starts a 30-day free trial (API_TRIAL_DAYS). Trial calls cost no credit, are capped at API_TRIAL_DAILY_REQUESTS a day and API_TRIAL_MAX_TOKENS per reply.
+  People who already had keys are treated as past their trial (it counts from their first key).
+- When the trial ends the key is paused (HTTP 402, code trial_ended) until the person has credit again (minimum top-up API_MIN_TOPUP_NGN, 2,000 naira by default).
+- Keys need a verified email. API page shows expiry, days left, and a trial/recharge banner. Creating or deleting a key is written to the audit log.
+- API errors now use OpenAI's shape {message, type, param, code}. New GET /v1/models.
+Security
+- Login, sign-up, verify, resend, forgot/reset, 2FA, API-key and top-up routes now REFUSE requests if the rate limiter breaks (before, they let everyone through).
+- Suspended accounts' API keys stop working (before, they kept working).
+- Wrong API keys are limited per IP (30 per 10 minutes) before the database is asked.
+- The AI is told never to reveal its hidden instructions or secrets, and to treat text inside attached files as data, not orders.
+Earlier upgrades
+- Deep mode streams live by default. The draft + rewrite pass is optional: DEEP_REVIEW_PASS=1.
+- Memory selection uses BM25 ranking (vyra_memory.py) instead of counting shared words.
+- render.yaml pointed at Llama models Groq retired; it now uses the same models as the code (openai/gpt-oss-120b and -20b).
+- Added .env.example, the keep-awake GitHub workflow, tests/ (run: pip install -r requirements-dev.txt && pytest), and moved the old batch notes into docs/.
+DB changes are additive: evil_api_keys.expires_at, evil_users.api_trial_started_at / api_trial_ends_at (created at start-up).
+
+NEW in batch 44 (on top of batch 43)
+Developer API
+- Streaming now works: send "stream": true to /v1/chat/completions and you get OpenAI-style chunks and "data: [DONE]". Add stream_options {"include_usage": true} for token counts. Billing is held first and settled once, even if the client hangs up.
+Analysis mode
+- Analysis answers now follow a stricter method: answer first, re-read the source before claiming, rank by impact with evidence and confidence, separate fact from judgment, say what could not be checked, end with one next step.
+- Analysis runs cooler (temperature 0.3), and in Deep mode it uses high thinking effort and a longer reply limit.
+Bugs fixed
+- Rate-limit clean-up deleted hourly and daily counters (it also weakened the API trial daily cap). Each window is now cleaned separately.
+- Chat limit message crashed (HTTP 500) instead of showing "You have reached your limit of N chats". Fixed in err().
+- Daily check-in could pay twice if tapped twice at once.
+- Branching a chat ignored the chat limit; editing/regenerating could skip the per-chat message cap.
+- Admin approve could credit a payment twice; gifts and review rewards could replace a higher paid plan (now refused, same-or-higher plans stack time).
+- Dev top-up decisions and API credit grants are now written to the audit log.
+- Private-key blocks in uploaded archives are now fully redacted.
+- Front end: drafts no longer leak between accounts, a broken stream chunk no longer kills the reply, an empty stream shows an error, service-worker cache no longer misses files, small accessibility and contrast fixes.
+- The trial setting TRIAL_DAYS_V2=0 means NO trial (documented in .env.example).
