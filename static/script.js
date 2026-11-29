@@ -299,8 +299,18 @@ async function loadDev() {
     $("dev-stats").innerHTML = [["Requests", fmtN(u.requests)], ["Tokens in", fmtN(u.inTokens)], ["Tokens out", fmtN(u.outTokens)], ["Spent", "$" + u.costUsd]].map(([a, b]) => `<div><b>${b}</b><small>${a}</small></div>`).join("");
     $("dev-bymodel").innerHTML = d.byModel.length ? d.byModel.map((m) => `<tr><td>${esc(m.model)}</td><td>${fmtN(m.requests)}</td><td>${fmtN(m.inTokens)} / ${fmtN(m.outTokens)}</td><td>$${m.costUsd}</td></tr>`).join("") : `<tr><td colspan="4" class="muted">No usage yet.</td></tr>`;
     $("dev-prices").textContent = Object.entries(d.prices).map(([k, v]) => `${k}: $${v.in} in / $${v.out} out per 1M tokens`).join("  |  ");
-    $("dev-keys").innerHTML = d.keys.length ? d.keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.last4 ? k.prefix + "..." + k.last4 : k.prefix + "...")}</code></td><td>${fmtD(k.createdAt)}</td><td>${k.lastUsedAt ? fmtD(k.lastUsedAt) : "Never"}</td><td><button type="button" class="icon-btn" data-delkey="${k.id}" aria-label="Delete key">${ico("trash")}</button></td></tr>`).join("") : `<tr><td colspan="5" class="muted">No keys yet. Tap "Create new secret key".</td></tr>`;
-    $("dev-key-open").disabled = d.keys.length >= 5; $("dev-key-open").title = d.keys.length >= 5 ? "You can have up to 5 active keys" : "";
+    const expTxt = (k) => k.state === "expired" ? `<span class="pill bad">Expired</span>` : `${fmtD(k.expiresAt)} <span class="muted">(${k.daysLeft} day${k.daysLeft === 1 ? "" : "s"} left)</span>`;
+    $("dev-keys").innerHTML = d.keys.length ? d.keys.map((k) => `<tr${k.state === "expired" ? ' class="key-expired"' : ""}><td>${esc(k.name)}</td><td><code>${esc(k.last4 ? k.prefix + "..." + k.last4 : k.prefix + "...")}</code></td><td>${fmtD(k.createdAt)}</td><td>${expTxt(k)}</td><td>${k.lastUsedAt ? fmtD(k.lastUsedAt) : "Never"}</td><td><button type="button" class="icon-btn" data-delkey="${k.id}" aria-label="Delete key">${ico("trash")}</button></td></tr>`).join("") : `<tr><td colspan="6" class="muted">No keys yet. Tap "Create new secret key".</td></tr>`;
+    const activeKeys = d.keys.filter((k) => k.state === "active").length, maxKeys = d.maxActiveKeys || 5;
+    $("dev-key-open").disabled = activeKeys >= maxKeys; $("dev-key-open").title = activeKeys >= maxKeys ? `You can have up to ${maxKeys} active keys` : "";
+    // Free trial / recharge banner
+    const tr = d.trial || {}, tb = $("dev-trial"), money = "₦" + fmtN(d.minTopupNgn);
+    let msg = "", cls = "";
+    if (!tr.started) { msg = `Free trial: your first key starts ${tr.days} free days (up to ${fmtN(tr.dailyRequests)} requests a day, replies up to ${fmtN(tr.maxTokens)} tokens). After that, recharge at least ${money} to keep using your keys.`; cls = "info"; }
+    else if (d.billing === "trial") { msg = `Free trial: ${tr.daysLeft} day${tr.daysLeft === 1 ? "" : "s"} left (up to ${fmtN(tr.dailyRequests)} requests a day). After that, recharge at least ${money} to keep using your keys.`; cls = "info"; }
+    else if (d.billing === "recharge_required") { msg = `Your free trial has ended, so your keys are paused. Recharge at least ${money} below and they work again.`; cls = "warn"; }
+    tb.textContent = msg; tb.className = "api-trial " + cls + (msg ? "" : " hidden");
+    window.__devMeta = { trial: tr, expiryDefault: d.expiryDefault || 30, minTopupNgn: d.minTopupNgn };
     $("dev-bank").textContent = d.bank ? `Pay at least ₦${fmtN(d.minTopupNgn)} to ${d.bank.bank_name}, ${d.bank.account_number} (${d.bank.account_name}), then tap "I have paid". Rate: ₦${fmtN(d.ngnPerUsd)} = $1. Credit is added after we confirm.` : `Minimum ₦${fmtN(d.minTopupNgn)}. Ask the admin for payment details.`;
     $("dev-topups").innerHTML = d.topups.map((t) => `<div class="board-row"><span>₦${fmtN(t.amountNgn)} <span class="muted">${fmtD(t.createdAt)}</span></span><span class="pill">${esc(t.status)}</span></div>`).join("");
     const base = location.origin + "/v1";
@@ -317,8 +327,8 @@ document.addEventListener("click", async (ev) => {
   const t = ev.target.closest("[data-delkey],[data-tp],[data-copy],#dev-key-open,#dev-key-copy,#dev-key-create,#dev-topup-send,#dev-grant-btn"); if (!t) return;
   try {
     if (t.dataset.delkey) { if (!confirm("Delete this key? Apps using it will stop working.")) return; await api("/api/dev/keys/" + t.dataset.delkey, { method: "DELETE" }); toast("Key deleted"); loadDev(); }
-    else if (t.id === "dev-key-open") { $("dev-key-name").value = ""; $("dev-new-key").textContent = ""; $("key-step1").classList.remove("hidden"); $("key-step2").classList.add("hidden"); openModal("key-modal"); $("dev-key-name").focus(); }
-    else if (t.id === "dev-key-create") { setBtn(t, true); try { const d = await post("/api/dev/keys", { name: $("dev-key-name").value }); $("dev-new-key").textContent = d.key; $("key-step1").classList.add("hidden"); $("key-step2").classList.remove("hidden"); loadDev(); } finally { setBtn(t, false); } }
+    else if (t.id === "dev-key-open") { $("dev-key-name").value = ""; $("dev-key-expiry").value = String((window.__devMeta || {}).expiryDefault || 30); const tm = (window.__devMeta || {}).trial || {}; $("dev-key-trial-note").textContent = tm.started ? "" : `Your first key starts a ${tm.days || 30}-day free trial.`; $("dev-new-key").textContent = ""; $("dev-new-key-exp").textContent = ""; $("key-step1").classList.remove("hidden"); $("key-step2").classList.add("hidden"); openModal("key-modal"); $("dev-key-name").focus(); }
+    else if (t.id === "dev-key-create") { setBtn(t, true); try { const d = await post("/api/dev/keys", { name: $("dev-key-name").value, expiresInDays: Number($("dev-key-expiry").value) }); $("dev-new-key").textContent = d.key; $("dev-new-key-exp").textContent = `This key stops working on ${fmtD(d.expiresAt)} (${d.expiresInDays} days).` + (d.trialJustStarted ? ` Your ${(d.trial && d.trial.daysLeft) || 30}-day free trial has started.` : ""); $("key-step1").classList.add("hidden"); $("key-step2").classList.remove("hidden"); loadDev(); } finally { setBtn(t, false); } }
     else if (t.id === "dev-key-copy") { toast(await copyText($("dev-new-key").textContent) ? "Key copied" : "Copy failed. Select and copy it by hand.", "ok"); }
     else if (t.dataset.copy) { toast(await copyText($(t.dataset.copy).textContent) ? "Copied" : "Copy failed", "ok"); }
     else if (t.id === "dev-topup-send") { await post("/api/dev/topup", { amountNgn: $("dev-topup-amt").value, note: $("dev-topup-note").value }); toast("Sent. Credit is added after we confirm your payment."); $("dev-topup-amt").value = ""; $("dev-topup-note").value = ""; loadDev(); }
@@ -574,7 +584,7 @@ async function send(text, opts = {}) {
       buf += dec.decode(value, { stream: true }); let i;
       while ((i = buf.indexOf("\n\n")) >= 0) {
         const raw = buf.slice(0, i); buf = buf.slice(i + 2); if (!raw.startsWith("data: ")) continue;
-        const ev = JSON.parse(raw.slice(6));
+        let ev; try { ev = JSON.parse(raw.slice(6)); } catch (_) { continue; }
         if (ev.start) { S.conv = ev.start; rememberConv(ev.start); }
         if (ev.t) { started = true; ai.content += ev.t; if (!raf) raf = requestAnimationFrame(paint); }
         if (ev.notice) { body.insertAdjacentHTML("beforebegin", `<div class="notice-line">${esc(ev.notice)}</div>`); }
@@ -586,6 +596,7 @@ async function send(text, opts = {}) {
     if (ctrl.signal.aborted) { if (ctrl.signal.reason === "timeout") failed = "The AI took too long to answer."; else if (!started) { S.msgs = S.msgs.slice(0, -2); if (wasNew) S.conv = null; } else stopped = true; }
     else { failed = e.message; if (e.data && e.data.code === "chat_full") chatFull = true; if (e.data && e.data.limitReached) { toast(e.message); refreshMe(); } }
   }
+  if (!started && !failed && !ctrl.signal.aborted) failed = "The connection closed before the AI answered. Please try again.";
   clearTimeout(idle); cancelAnimationFrame(raf); delete ai.pending; setBusy(false); S.abort = null;
   if (failed && !started) {
     if (wasNew) S.conv = null; // the server removes an empty chat whose first answer failed
@@ -593,7 +604,7 @@ async function send(text, opts = {}) {
     const last = S.msgs[S.msgs.length - 1]; if (last) last.el.insertAdjacentHTML("beforeend", `<div class="msg-error">${ico("x", "sm")}<span>${esc(failed)}</span>${chatFull ? `<button type="button" class="btn sm" data-continue>Continue in a new chat</button>` : `<button type="button" class="btn sm" data-retry>Try again</button>`}</div>`);
     S.lastFailed = text; S.msgs = S.msgs.slice(0, -1); // the failed question isn't saved on the server, so retry re-sends it
     if (last) last.el.dataset.failed = "1";
-  } else { if (failed) toast(failed, "error"); if (stopped) ai.truncated = true; renderMessages(); if (!ai.id && S.conv) await syncIds(stopped); }
+  } else { if (failed) toast(failed, "error"); if (stopped || (failed && started)) ai.truncated = true; renderMessages(); if (!ai.id && S.conv) await syncIds(stopped); }
   await Promise.all([refreshMe().catch(() => {}), loadHistory().catch(() => {})]); showFollowups(); toBottom();
 }
 $("chat-messages").addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) { const t = S.lastFailed; S.msgs = S.msgs.filter((m) => !(m.el && m.el.dataset.failed)); renderMessages(); if (t) send(t); } });
@@ -846,7 +857,7 @@ $("logout-others").onclick = () => confirmBox("Log out of all other devices?", "
 $("install-btn").onclick = async () => {
   if (window.vyraInstall) { window.vyraInstall.prompt(); await window.vyraInstall.userChoice; window.vyraInstall = null; } else toast("On iPhone: tap Share, then Add to Home Screen.");
 };
-$("logout").onclick = async () => { try { localStorage.removeItem(CHAT_CACHE_KEY); } catch (e) {} try { await post("/logout"); } catch (e) {} location.href = "/?login=1"; };
+$("logout").onclick = async () => { try { localStorage.removeItem(CHAT_CACHE_KEY); Object.keys(localStorage).filter((k) => k.startsWith("vyra-draft:")).forEach((k) => localStorage.removeItem(k)); } catch (e) {} try { await post("/logout"); } catch (e) {} location.href = "/?login=1"; };
 $("delete-account").onclick = () => {
   $("generic-card").innerHTML = `<div class="modal-head"><h2>Delete your account?</h2><button class="icon-btn" data-close aria-label="Close">${ico("x")}</button></div><p class="muted">This permanently deletes your account, chats and images. Enter your password to confirm.</p><input class="input" id="del-pw" type="password" autocomplete="current-password" placeholder="Your password"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="btn" data-close>Cancel</button><button class="btn danger" id="del-go">Delete my account</button></div>`;
   openModal("generic-modal"); $("del-go").onclick = async () => { try { await post("/api/user/delete", { password: $("del-pw").value }); location.href = "/"; } catch (e) { toast(e.message, "error"); } };
@@ -1087,7 +1098,7 @@ function renderResearch(data) {
   $("research-results").innerHTML=groups.map(g=>`<div class="board-row"><b>${esc(g.topic||g.title||"Search results")}</b>${(g.sources||[]).map(x=>`<p><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title||x.url)}</a><br><span class="tiny muted">${esc(x.snippet||"")}</span></p>`).join("")}</div>`).join("") || (data.answer?`<p>${esc(data.answer)}</p>`:"<p class='tiny muted'>No results.</p>");
 }
 $("web-search").onclick=async()=>{try{const d=await post("/api/tools/web-search",{query:$("web-query").value});renderResearch({results:[{topic:d.answer||d.query,sources:d.results}]});}catch(e){toast(e.message,"error");}};
-$("agent-run").onclick=async()=>{try{const topics=$("agent-topics").value.split("\\n").map(x=>x.trim()).filter(Boolean).slice(0,3);const d=await post("/api/tools/agent-research",{topics});renderResearch(d);}catch(e){toast(e.message,"error");}};
+$("agent-run").onclick=async()=>{try{const topics=$("agent-topics").value.split("\n").map(x=>x.trim()).filter(Boolean).slice(0,3);const d=await post("/api/tools/agent-research",{topics});renderResearch(d);}catch(e){toast(e.message,"error");}};
 
 const TOUR_STEPS = [
   ["Welcome to VYRA AI 💜", "Your AI workspace for learning, creating, researching, solving problems and building ideas."],
@@ -1114,7 +1125,7 @@ function maybeTour() { if(store.get("vyra-tour")) return; runTour(0); }
 /* ---------------------------------------------------------------- start */
 
 /* ---- Batch 1: drafts, quick chips, pinned messages, notes ---- */
-const draftKey = () => "vyra-draft:" + (S.conv || "new");
+const draftKey = () => "vyra-draft:" + userKey() + ":" + (S.conv || "new");
 $("message-input").addEventListener("input", () => {
   if (S.editFromId) return; const v = $("message-input").value;
   try { if (v.trim()) localStorage.setItem(draftKey(), v); else localStorage.removeItem(draftKey()); } catch (e) {}

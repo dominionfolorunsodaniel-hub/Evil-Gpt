@@ -579,3 +579,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .api-code{margin:0;padding:12px;border-radius:12px;background:var(--raised);border:1px solid var(--line);font-family:var(--mono);font-size:12px;white-space:pre;overflow-x:auto;color:var(--text)}
 .newkey{display:flex;gap:8px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--raised)}
 .newkey code{flex:1;min-width:0;word-break:break-all;user-select:all}
+.api-trial{margin:12px 0;padding:11px 13px;border-radius:12px;font-size:13px;line-height:1.5;border:1px solid var(--line);background:var(--raised);color:var(--text)}
+.api-trial.info{border-color:#a083ff55;background:var(--brand-wash)}
+.api-trial.warn{border-color:var(--bad);color:var(--text);background:#ff7a8a14}
+.api-tbl tr.key-expired td{opacity:.6}
+.pill.bad{color:var(--bad);border-color:#ff7a8a66;background:#ff7a8a14}
