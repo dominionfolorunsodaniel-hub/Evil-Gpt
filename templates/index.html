@@ -141,7 +141,7 @@
             <div class="suggest" id="suggest"></div>
             <button class="daily hidden" id="daily-prompt"><svg class="ico sm"><use href="#i-zap"/></svg><span id="daily-prompt-text"></span></button>
           </div>
-          <div class="messages" id="chat-messages"></div>
+          <div class="messages" id="chat-messages" role="log" aria-live="polite" aria-label="Conversation"></div>
         </div>
       </div>
       <button id="jump-latest" class="jump-latest hidden" aria-label="Jump to latest message"><svg class="ico sm"><use href="#i-down"/></svg>New</button>
@@ -284,7 +284,9 @@
         <div class="card api-card" id="dev-card" style="max-width:760px">
           <div class="api-top"><div><h3>API keys</h3><p class="muted tiny">Keep keys secret. Never put them in public code or a website's front end.</p></div>
             <button type="button" class="btn primary" id="dev-key-open"><svg class="ico sm"><use href="#i-plus"/></svg>Create new secret key</button></div>
-          <div class="tbl-wrap"><table class="api-tbl"><thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Last used</th><th></th></tr></thead><tbody id="dev-keys"><tr><td colspan="5" class="muted">Loading...</td></tr></tbody></table></div>
+          <div id="dev-trial" class="api-trial hidden" role="status"></div>
+          <div class="tbl-wrap"><table class="api-tbl"><thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Expires</th><th>Last used</th><th></th></tr></thead><tbody id="dev-keys"><tr><td colspan="6" class="muted">Loading...</td></tr></tbody></table></div>
+          <p class="muted tiny" style="margin-top:8px">Every key expires (30 days by default, 60 days at most). Create a new key before the old one ends.</p>
         </div>
         <div class="card api-card" style="max-width:760px"><h3>Credit &amp; usage</h3>
           <div class="bal-big" id="dev-balance">...</div><div class="muted tiny" id="dev-balance-ngn"></div>
@@ -401,10 +403,13 @@
 <div id="key-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="key-title"><div class="modal-card">
   <div id="key-step1"><div class="modal-head"><h2 id="key-title">Create new secret key</h2><button class="icon-btn" data-close aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div>
     <label class="field">Name <span class="muted">(optional)</span><input id="dev-key-name" class="input" maxlength="60" placeholder="My test key"></label>
+    <label class="field">Expires after<select id="dev-key-expiry" class="input"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="60">60 days (longest)</option></select></label>
+    <p class="muted tiny" id="dev-key-trial-note" style="margin:6px 0 0"></p>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" id="dev-key-create">Create secret key</button></div></div>
   <div id="key-step2" class="hidden"><div class="modal-head"><h2>Save your key</h2></div>
     <p class="muted tiny" style="margin:6px 0 10px">Please save this secret key somewhere safe. <strong style="color:var(--bad)">You won't be able to see it again.</strong> If you lose it, delete it and create a new one.</p>
     <div class="newkey"><code id="dev-new-key"></code><button type="button" class="btn primary" id="dev-key-copy"><svg class="ico sm"><use href="#i-copy"/></svg>Copy</button></div>
+    <p class="muted tiny" id="dev-new-key-exp" style="margin:8px 0 0"></p>
     <div style="display:flex;justify-content:flex-end;margin-top:18px"><button type="button" class="btn" data-close>Done</button></div></div>
 </div></div>
 <div id="pay-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pay-title"><div class="modal-card" id="pay-card"></div></div>
