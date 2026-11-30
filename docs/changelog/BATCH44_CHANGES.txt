@@ -59,3 +59,11 @@ Voice payments and honest plans (after first feedback)
 - Piper frees the previous voice's memory before loading another.
 - Voice preview: picking a voice (or tapping "Hear it") plays "Hi, this is my voice..." in that voice. Free, made once per voice and then remembered, rate limited.
 - Found in the Render logs: the Deep provider (DeepSeek) answered "402 Insufficient Balance", so every Deep message first failed there and then fell back to Groq. It is now paused for an hour after a no-balance or bad-key error (60 seconds for other errors). To stop it for good, top up DeepSeek or delete DEEP_API_KEY, DEEP_BASE_URL and DEEP_MODEL in Render.
+
+Voice Studio on Piper: more polish
+- Long scripts (up to 3,000 characters, PIPER_MAX_TEXT) are read sentence by sentence with natural pauses and joined into one clip; a "Pause between sentences" slider sets the gap, and a time limit stops a request before it can freeze the server (characters are returned).
+- Text is cleaned for speaking: Naira/dollar/percent in words, emojis and markdown symbols removed, links read as "link".
+- Poor-sounding (x_low) voices are no longer offered.
+- Voice search, language filter, favorites (star), 5 ready-made scripts (advert, announcement, YouTube intro, school notice, voicemail).
+- "Your recent clips": the last 8 clips are saved in the person's own browser for replay/download.
+- Admins also get an email for each new voice payment (when email sending is set up).
