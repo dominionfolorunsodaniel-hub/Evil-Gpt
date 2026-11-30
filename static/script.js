@@ -373,10 +373,10 @@ async function loadVoice() {
     $("voice-plan-note").textContent = `Free: ${fmtN(d.plans[0].chars)} characters a month. Plans last 30 days. Need a little extra? A top-up of ${fmtN(d.pack.chars)} characters is ₦${fmtN(d.pack.priceNgn)} and never expires.`;
     $("voice-plans").innerHTML = d.plans.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.commercial ? ' <span class="pill">commercial use</span>' : ""}</td><td>${p.priceNgn ? "₦" + fmtN(p.priceNgn) : "Free"}</td><td>${fmtN(p.chars)}</td><td>${p.voices}</td><td>${p.customVoices || "-"}</td><td>${p.priceNgn && p.key !== d.plan.key ? `<button type="button" class="chip" data-vplan="${esc(p.key)}">Choose</button>` : (p.key === d.plan.key ? '<span class="muted tiny">Current</span>' : "")}</td></tr>`).join("") +
       `<tr><td><b>Top-up</b></td><td>₦${fmtN(d.pack.priceNgn)}</td><td>${fmtN(d.pack.chars)}</td><td colspan="2" class="muted tiny">Never expires</td><td><button type="button" class="chip" data-vpack="1">Choose</button></td></tr>`;
-    $("voice-bank").textContent = d.bank ? `After you choose, pay the amount to ${d.bank.bank_name}, ${d.bank.account_number} (${d.bank.account_name}). Your characters are added when we confirm the payment.` : "After you choose, ask the admin for payment details.";
+    $("voice-bank").textContent = d.engine === "piper" ? `These voices use our free standard engine: up to ${fmtN(d.maxText)} characters per clip, saved as WAV audio. Custom voices and premium voices are coming later.` : "Tap Choose to pay by bank transfer and send your screenshot.";
     $("voice-orders").innerHTML = d.orders.length ? "Recent: " + d.orders.map((o) => `${esc(o.kind === "plan" ? o.plan : "top-up")} ₦${fmtN(o.amountNgn)} (${esc(o.status)})`).join(" · ") : "";
     $("voice-admin").classList.toggle("hidden", !d.isAdmin);
-    if (d.isAdmin) { const a = await api("/api/admin/voice/orders"); $("voice-admin-list").innerHTML = a.orders.length ? a.orders.map((t) => `<div class="board-row"><span>${esc(t.username)}: ${esc(t.kind === "plan" ? t.plan : "top-up")} ₦${fmtN(t.amountNgn)} ${esc(t.note)}</span><span><button type="button" class="chip" data-vo="${t.id}" data-act="approve">Approve</button> <button type="button" class="chip" data-vo="${t.id}" data-act="reject">Reject</button></span></div>`).join("") : "No payments waiting."; }
+    if (d.isAdmin) { const a = await api("/api/admin/voice/orders"); $("voice-admin-list").innerHTML = a.orders.length ? a.orders.map((t) => `<div class="board-row"><span>${esc(t.username)}: ${esc(t.kind === "plan" ? t.plan : "top-up")} ₦${fmtN(t.amountNgn)} ${esc(t.note)}</span><span>${t.hasProof ? `<button type="button" class="chip" data-vproof="${t.id}">View screenshot</button> ` : ""}<button type="button" class="chip" data-vo="${t.id}" data-act="approve">Approve</button> <button type="button" class="chip" data-vo="${t.id}" data-act="reject">Reject</button></span></div>`).join("") : "No payments waiting."; }
     if (d.enabled) {
       const v = await api("/api/voice/voices"), keep = $("voice-pick").value;
       $("voice-pick").innerHTML = v.voices.map((x) => `<option value="${esc(x.id)}"${x.locked ? " disabled" : ""}>${x.locked ? "🔒 " : ""}${esc(x.label || x.id)} (${esc(x.lang)}${x.gender && x.gender !== "Neutral" ? ", " + esc(x.gender) : ""})</option>`).join("");
@@ -385,31 +385,69 @@ async function loadVoice() {
     voiceCount();
   } catch (e) { toast(e.message, "error"); }
 }
+let voicePrev = null, voicePrevUrl = null, voicePrevBusy = false;
+async function voicePreview() {
+  const id = $("voice-pick").value, btn = $("voice-preview"); if (!id || voicePrevBusy) return;
+  voicePrevBusy = true; setBtn(btn, true, "Loading...");
+  try {
+    const res = await fetch("/api/voice/preview?voice=" + encodeURIComponent(id), { credentials: "same-origin", headers: { "X-Requested-With": "vyra" } });
+    if (!res.ok) { const j = (res.headers.get("content-type") || "").includes("json") ? await res.json().catch(() => ({})) : {}; throw new Error(j.error || "Couldn't play that voice right now. Please try again."); }
+    const blob = await res.blob(); if (voicePrev) voicePrev.pause(); if (voicePrevUrl) URL.revokeObjectURL(voicePrevUrl);
+    voicePrevUrl = URL.createObjectURL(blob); voicePrev = new Audio(voicePrevUrl); await voicePrev.play().catch(() => {});
+  } catch (e) { toast(e.message, "error"); } finally { voicePrevBusy = false; setBtn(btn, false, "&#9654; Hear it"); }
+}
 function voiceCount() { const n = $("voice-text").value.length, m = (window.__voiceMeta || {}).maxText || 4500; $("voice-count").textContent = `${fmtN(n)} / ${fmtN(m)} characters`; }
 document.addEventListener("input", (ev) => {
   if (ev.target.id === "voice-text") voiceCount();
   if (ev.target.id === "voice-speed") $("voice-speed-v").textContent = Number(ev.target.value).toFixed(2).replace(/0$/, "") + "x";
   if (ev.target.id === "voice-pitch") $("voice-pitch-v").textContent = ev.target.value;
 });
+document.addEventListener("change", (ev) => { if (ev.target.id === "voice-pick") voicePreview(); });
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("#voice-go,[data-vplan],[data-vpack],[data-vo]"); if (!t) return;
+  const t = ev.target.closest("#voice-preview,#voice-go,[data-vplan],[data-vpack],[data-vo],[data-vproof]"); if (!t) return;
   try {
+    if (t.id === "voice-preview") { voicePreview(); return; }
     if (t.id === "voice-go") {
       setBtn(t, true, "Generating..."); $("voice-msg").textContent = "";
       try {
         const res = await fetch("/api/voice/generate", { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "vyra", "Content-Type": "application/json" },
           body: JSON.stringify({ text: $("voice-text").value, voice: $("voice-pick").value, speed: Number($("voice-speed").value), pitch: Number($("voice-pitch").value) }) });
-        if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || "Something went wrong. Please try again."); }
+        if (!res.ok) {
+          const isJson = (res.headers.get("content-type") || "").includes("json"), e = isJson ? await res.json().catch(() => ({})) : {};
+          if (e.error) throw new Error(e.error);
+          throw new Error(res.status === 403 || res.status === 429 ? "A security check blocked this request, not the voice engine. Refresh the page, complete the check if it shows, then try again." : "The server was busy or restarting. Wait a minute and try again. Your characters were not used.");
+        }
         const blob = await res.blob(); if (voiceUrl) URL.revokeObjectURL(voiceUrl); voiceUrl = URL.createObjectURL(blob);
         $("voice-audio").src = voiceUrl; $("voice-dl").href = voiceUrl; $("voice-dl").download = "vyra-voice." + (blob.type.includes("wav") ? "wav" : "mp3"); $("voice-result").classList.remove("hidden"); $("voice-audio").play().catch(() => {});
         $("voice-msg").textContent = `Used ${fmtN(res.headers.get("X-Voice-Chars"))} characters.`; loadVoice();
       } finally { setBtn(t, false, "Generate voice"); }
-    } else if (t.dataset.vplan || t.dataset.vpack) {
-      await post("/api/voice/orders", t.dataset.vpack ? { kind: "pack", note: $("voice-note").value } : { kind: "plan", plan: t.dataset.vplan, note: $("voice-note").value });
-      toast("Sent. Pay using the bank details below. Your characters are added after we confirm."); loadVoice();
+    } else if (t.dataset.vplan || t.dataset.vpack) { voicePayModal(t.dataset.vpack ? { kind: "pack" } : { kind: "plan", plan: t.dataset.vplan });
+    } else if (t.dataset.vproof) {
+      $("generic-card").innerHTML = `<div class="modal-head"><h2>Payment screenshot</h2><button class="icon-btn" data-close aria-label="Close">${ico("x")}</button></div><img class="proof-img" alt="Payment screenshot" src="/api/admin/voice/proof/${esc(t.dataset.vproof)}">`; openModal("generic-modal");
     } else if (t.dataset.vo) { await post(`/api/admin/voice/orders/${t.dataset.vo}/${t.dataset.act}`); toast("Done"); loadVoice(); }
   } catch (e) { toast(e.message, "error"); }
 });
+
+function voicePayModal(order) {
+  const d = window.__voiceMeta || {}, b = d.bank;
+  const item = order.kind === "pack" ? { name: "Top-up pack", priceNgn: d.pack.priceNgn, chars: d.pack.chars } : (d.plans || []).find((x) => x.key === order.plan);
+  if (!item) return;
+  if (!b) { toast("Payment details aren't set up yet. Please contact support.", "error"); return; }
+  $("generic-card").innerHTML = `<div class="modal-head"><h2>Pay for ${esc(item.name)}</h2><button class="icon-btn" data-close aria-label="Close">${ico("x")}</button></div>
+    <div class="kv"><div><span>Bank</span><b>${esc(b.bank_name)}</b></div><div><span>Account name</span><b>${esc(b.account_name)}</b></div><div><span>Account number</span><b>${esc(b.account_number)} <button type="button" class="btn sm" id="vpay-copy" style="margin-left:6px">Copy</button></b></div><div><span>Amount to send</span><b>₦${fmtN(item.priceNgn)}</b></div><div><span>You get</span><b>${fmtN(item.chars)} characters${order.kind === "plan" ? " for 30 days" : " (never expire)"}</b></div></div>
+    <p class="tiny muted" style="margin:0 0 8px">1. Send the exact amount to the account above.<br>2. Attach the screenshot of your payment below.<br>3. Tap Send. We check it and add your characters.</p>
+    <label class="field" style="margin-top:0">Payment screenshot<input class="input" type="file" id="vpay-file" accept="image/*"></label>
+    <button type="button" class="btn primary block" id="vpay-send" style="margin-top:12px">Send screenshot</button><p class="notice" id="vpay-note"></p>`;
+  openModal("generic-modal");
+  $("vpay-copy").onclick = async () => toast((await copyText(b.account_number)) ? "Account number copied" : "Couldn't copy");
+  $("vpay-send").onclick = async (ev) => {
+    const f = $("vpay-file").files[0]; if (!f) return toast("Attach your payment screenshot first.");
+    const btn = ev.currentTarget; setBtn(btn, true);
+    const fd = new FormData(); fd.append("kind", order.kind); if (order.plan) fd.append("plan", order.plan); fd.append("screenshot", f);
+    try { const r = await api("/api/voice/orders", { method: "POST", body: fd }); $("vpay-note").textContent = r.message; $("vpay-note").className = "notice success"; btn.classList.add("hidden"); loadVoice(); }
+    catch (e) { $("vpay-note").textContent = e.message; $("vpay-note").className = "notice error"; setBtn(btn, false); }
+  };
+}
 
 function showPage(name) {
   S.page = name; store.set("vyra-page", name); if (name === "api") loadDev(); if (name === "voice") loadVoice();
