@@ -280,7 +280,7 @@ async function loadDailyPrompt() {
 }
 
 /* ---------------------------------------------------------------- navigation */
-const TITLES = { chat: "", toolbox: "AI Toolbox", workspace: "Projects & Memory", images: "Image Studio", plans: "Plans", api: "API", settings: "Settings", admin: "Admin" };
+const TITLES = { chat: "", toolbox: "AI Toolbox", workspace: "Projects & Memory", images: "Image Studio", plans: "Plans", api: "API", voice: "Voice Studio", settings: "Settings", admin: "Admin" };
 function updateHeading(name) {
   const proj = name === "chat" && S.projectId ? (S.projectCache || []).find((x) => x.id === S.projectId) : null;
   $("page-heading").textContent = proj ? "Project: " + proj.name : (TITLES[name] || document.querySelector(".brand").textContent.trim());
@@ -362,9 +362,58 @@ document.addEventListener("click", (ev) => { const b = ev.target.closest("[data-
   const end = () => { const go = armed; reset(); if (go) continueChat(S.conv); };
   sc.addEventListener("touchend", end); sc.addEventListener("touchcancel", reset);
 })();
+// ---------- Voice Studio ----------
+let voiceUrl = null;
+function voiceLeft(d) { return d.totalChars; }
+async function loadVoice() {
+  try {
+    const d = await api("/api/voice/overview"); window.__voiceMeta = d;
+    $("voice-off").classList.toggle("hidden", d.enabled); $("voice-pitch").closest("label").classList.toggle("hidden", d.engine === "piper");
+    $("voice-stats").innerHTML = `<div class="stat"><b>${fmtN(d.totalChars)}</b><small>characters left</small></div><div class="stat"><b>${esc(d.plan.name)}</b><small>${d.planExpiresAt ? "until " + fmtD(d.planExpiresAt) : "plan"}</small></div><div class="stat"><b>${fmtN(d.freeLeft)}</b><small>free this month</small></div>`;
+    $("voice-plan-note").textContent = `Free: ${fmtN(d.plans[0].chars)} characters a month. Plans last 30 days. Need a little extra? A top-up of ${fmtN(d.pack.chars)} characters is ₦${fmtN(d.pack.priceNgn)} and never expires.`;
+    $("voice-plans").innerHTML = d.plans.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.commercial ? ' <span class="pill">commercial use</span>' : ""}</td><td>${p.priceNgn ? "₦" + fmtN(p.priceNgn) : "Free"}</td><td>${fmtN(p.chars)}</td><td>${p.voices}</td><td>${p.customVoices || "-"}</td><td>${p.priceNgn && p.key !== d.plan.key ? `<button type="button" class="chip" data-vplan="${esc(p.key)}">Choose</button>` : (p.key === d.plan.key ? '<span class="muted tiny">Current</span>' : "")}</td></tr>`).join("") +
+      `<tr><td><b>Top-up</b></td><td>₦${fmtN(d.pack.priceNgn)}</td><td>${fmtN(d.pack.chars)}</td><td colspan="2" class="muted tiny">Never expires</td><td><button type="button" class="chip" data-vpack="1">Choose</button></td></tr>`;
+    $("voice-bank").textContent = d.bank ? `After you choose, pay the amount to ${d.bank.bank_name}, ${d.bank.account_number} (${d.bank.account_name}). Your characters are added when we confirm the payment.` : "After you choose, ask the admin for payment details.";
+    $("voice-orders").innerHTML = d.orders.length ? "Recent: " + d.orders.map((o) => `${esc(o.kind === "plan" ? o.plan : "top-up")} ₦${fmtN(o.amountNgn)} (${esc(o.status)})`).join(" · ") : "";
+    $("voice-admin").classList.toggle("hidden", !d.isAdmin);
+    if (d.isAdmin) { const a = await api("/api/admin/voice/orders"); $("voice-admin-list").innerHTML = a.orders.length ? a.orders.map((t) => `<div class="board-row"><span>${esc(t.username)}: ${esc(t.kind === "plan" ? t.plan : "top-up")} ₦${fmtN(t.amountNgn)} ${esc(t.note)}</span><span><button type="button" class="chip" data-vo="${t.id}" data-act="approve">Approve</button> <button type="button" class="chip" data-vo="${t.id}" data-act="reject">Reject</button></span></div>`).join("") : "No payments waiting."; }
+    if (d.enabled) {
+      const v = await api("/api/voice/voices"), keep = $("voice-pick").value;
+      $("voice-pick").innerHTML = v.voices.map((x) => `<option value="${esc(x.id)}"${x.locked ? " disabled" : ""}>${x.locked ? "🔒 " : ""}${esc(x.label || x.id)} (${esc(x.lang)}${x.gender && x.gender !== "Neutral" ? ", " + esc(x.gender) : ""})</option>`).join("");
+      if (keep) $("voice-pick").value = keep;
+    }
+    voiceCount();
+  } catch (e) { toast(e.message, "error"); }
+}
+function voiceCount() { const n = $("voice-text").value.length, m = (window.__voiceMeta || {}).maxText || 4500; $("voice-count").textContent = `${fmtN(n)} / ${fmtN(m)} characters`; }
+document.addEventListener("input", (ev) => {
+  if (ev.target.id === "voice-text") voiceCount();
+  if (ev.target.id === "voice-speed") $("voice-speed-v").textContent = Number(ev.target.value).toFixed(2).replace(/0$/, "") + "x";
+  if (ev.target.id === "voice-pitch") $("voice-pitch-v").textContent = ev.target.value;
+});
+document.addEventListener("click", async (ev) => {
+  const t = ev.target.closest("#voice-go,[data-vplan],[data-vpack],[data-vo]"); if (!t) return;
+  try {
+    if (t.id === "voice-go") {
+      setBtn(t, true, "Generating..."); $("voice-msg").textContent = "";
+      try {
+        const res = await fetch("/api/voice/generate", { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "vyra", "Content-Type": "application/json" },
+          body: JSON.stringify({ text: $("voice-text").value, voice: $("voice-pick").value, speed: Number($("voice-speed").value), pitch: Number($("voice-pitch").value) }) });
+        if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || "Something went wrong. Please try again."); }
+        const blob = await res.blob(); if (voiceUrl) URL.revokeObjectURL(voiceUrl); voiceUrl = URL.createObjectURL(blob);
+        $("voice-audio").src = voiceUrl; $("voice-dl").href = voiceUrl; $("voice-dl").download = "vyra-voice." + (blob.type.includes("wav") ? "wav" : "mp3"); $("voice-result").classList.remove("hidden"); $("voice-audio").play().catch(() => {});
+        $("voice-msg").textContent = `Used ${fmtN(res.headers.get("X-Voice-Chars"))} characters.`; loadVoice();
+      } finally { setBtn(t, false, "Generate voice"); }
+    } else if (t.dataset.vplan || t.dataset.vpack) {
+      await post("/api/voice/orders", t.dataset.vpack ? { kind: "pack", note: $("voice-note").value } : { kind: "plan", plan: t.dataset.vplan, note: $("voice-note").value });
+      toast("Sent. Pay using the bank details below. Your characters are added after we confirm."); loadVoice();
+    } else if (t.dataset.vo) { await post(`/api/admin/voice/orders/${t.dataset.vo}/${t.dataset.act}`); toast("Done"); loadVoice(); }
+  } catch (e) { toast(e.message, "error"); }
+});
+
 function showPage(name) {
-  S.page = name; store.set("vyra-page", name); if (name === "api") loadDev();
-  ["chat", "toolbox", "workspace", "images", "plans", "api", "settings", "admin"].forEach((p) => $(p + "-page").classList.toggle("hidden", p !== name));
+  S.page = name; store.set("vyra-page", name); if (name === "api") loadDev(); if (name === "voice") loadVoice();
+  ["chat", "toolbox", "workspace", "images", "plans", "api", "voice", "settings", "admin"].forEach((p) => $(p + "-page").classList.toggle("hidden", p !== name));
   document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.page === name));
   updateHeading(name);
   closeSidebar(); $("notif-panel").classList.add("hidden");
