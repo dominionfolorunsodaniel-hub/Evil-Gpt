@@ -35,3 +35,18 @@ Bugs fixed
 - Private-key blocks in uploaded archives are now fully redacted.
 - Front end: drafts no longer leak between accounts, a broken stream chunk no longer kills the reply, an empty stream shows an error, service-worker cache no longer misses files, small accessibility and contrast fixes.
 - The trial setting TRIAL_DAYS_V2=0 means NO trial (documented in .env.example).
+
+Voice Studio (new page in the menu)
+- Text to speech with Google Cloud voices, up to 150, MP3 download, speed and pitch. Needs GOOGLE_TTS_API_KEY (see .env.example); without it the page says it is not switched on.
+- Free: 3,000 characters a month. 7 plans (Free, Starter, Plus, Creator, Pro, Studio, Business) and a never-expiring top-up pack, paid by bank transfer and approved by the admin on the same page. Prices live in vyra_voice.py; VOICE_PRICE_MULTIPLIER scales them all.
+- Characters are taken in one database statement and returned if the voice engine fails.
+- Custom (cloned) voices are NOT built yet; the page says coming soon.
+- New columns evil_users.voice_* and table evil_voice_orders are created at start-up.
+
+Free voice engine (Piper)
+- Voice Studio now runs on Piper by default when GOOGLE_TTS_API_KEY is not set: free, no card, no per-character cost. Output is WAV audio. Up to 150 voices from the public Piper library (downloaded the first time each voice is used). Pitch is not supported by Piper, so the slider is hidden.
+- Piper is installed from requirements-voice.txt in a separate, optional build step, so a problem installing it cannot stop the site deploying.
+- Add GOOGLE_TTS_API_KEY later to switch to Google's voices, or force one with VOICE_ENGINE=piper|google. Plans, top-ups and the admin page are unchanged.
+- Not tested with the real piper package here (no internet in the build sandbox): test on Render. Clip length is limited to 2,000 characters on Piper.
+- Build step now pre-downloads the free-plan voices (prefetch_voices.py) into the project's voices/ folder, so the first clip is fast and restarts forget nothing. It never fails the build.
+- render.yaml runs 1 worker with 8 threads (was 2 workers x 4) to save memory on a small server. If you set the start command in the Render dashboard, change it to: gunicorn --workers 1 --threads 8 --timeout 120 app:app
