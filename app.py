@@ -2003,7 +2003,9 @@ def voice_generate():
     mime, ext = ("audio/wav", "wav") if voice_engine() == "piper" else ("audio/mpeg", "mp3")
     try:
         if voice_engine() == "piper":
-            audio = vyra_piper.synthesize(vid, text, speed, requests.get)
+            try: pause = min(1.5, max(0.0, float(d.get("pause", 0.3))))
+            except (TypeError, ValueError): pause = 0.3
+            audio = vyra_piper.synthesize_long(vid, text, speed, pause, requests.get)
             if not audio: raise RuntimeError("empty audio")
             return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "Content-Disposition": f'inline; filename="voice.{ext}"'})
         r = requests.post("https://texttospeech.googleapis.com/v1/text:synthesize", headers={"X-Goog-Api-Key": GOOGLE_TTS_API_KEY},
@@ -2016,6 +2018,17 @@ def voice_generate():
         _voice_give_back(u["id"], n); log.warning("voice generate failed: %s", type(e).__name__)
         return err("The voice engine didn't answer. Your characters were returned. Please try again.", 502)
     return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "Content-Disposition": f'inline; filename="voice.{ext}"'})
+
+
+def _email_admins_async(subject, text):
+    """Emails every admin that has an email address. Runs in the background and never blocks or fails the payment."""
+    def run():
+        try:
+            for r in q_all("SELECT email FROM evil_users WHERE is_admin=TRUE AND email IS NOT NULL AND email<>''", ()) or []:
+                try: send_mail(r["email"], subject, text)
+                except Exception as e: log.warning("admin email failed: %s", type(e).__name__)
+        except Exception as e: log.warning("admin email lookup failed: %s", type(e).__name__)
+    threading.Thread(target=run, daemon=True).start()
 
 
 @app.post("/api/voice/orders")
@@ -2042,6 +2055,7 @@ def voice_order():
     q_run("INSERT INTO evil_voice_orders(user_id,kind,plan,amount_ngn,chars,note,proof_mime,proof_data) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
           (u["id"], kind, plan, amount, chars, str(request.form.get("note") or "")[:200], mime, psycopg2.Binary(data)))
     q_run("INSERT INTO evil_notifications(user_id,message) SELECT id,%s FROM evil_users WHERE is_admin=TRUE", (f"New voice payment from {u['username']}: {what}, ₦{amount:,}. Open Voice Studio to check the screenshot and confirm.",))
+    _email_admins_async(f"New voice payment: ₦{amount:,}", f"{u['username']} sent a screenshot for the {what} (₦{amount:,}).\nOpen Voice Studio on {SITE_URL or 'your site'} to check it and confirm.")
     return jsonify({"ok": True, "amountNgn": amount, "message": "Screenshot received. We'll add your characters as soon as we confirm the payment, and you'll get a notification."})
 
 

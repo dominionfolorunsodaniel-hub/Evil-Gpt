@@ -7,17 +7,20 @@ import io
 import os
 import re
 import threading
+import time
 import wave
 
 HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 VOICES_JSON_URL = HF_BASE + "voices.json"
 VOICE_DIR = os.environ.get("VOICE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "voices")   # inside the project, so voices fetched at build time survive restarts
-MAX_TEXT_CHARS = 2000          # keeps a clip well inside the server's time limit
+MAX_TEXT_CHARS = int(os.environ.get("PIPER_MAX_TEXT", "3000") or 3000)   # long texts are read sentence by sentence and joined; the time budget below is the real safety net
+TIME_BUDGET_SECONDS = 90       # a request is stopped before the server's 120 second limit would kill the whole worker
 SPEAKERS_PER_MODEL = 12        # multi-speaker models (many people in one file) contribute this many voices each
 
 _NAME_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}-[a-z0-9_]+-(?:x_low|low|medium|high)$")
 _ID_RE = re.compile(r"^piper:([A-Za-z0-9_\-]+)(?:#(\d{1,4}))?$")
 _QUALITY_RANK = {"high": 0, "medium": 1, "low": 2, "x_low": 3}
+_DROP_QUALITY = {"x_low"}   # these sound poor, so they are never offered
 _LANG_ORDER = ("en_US", "en_GB", "en_NG", "en_IN", "en_AU", "fr_FR", "es_ES", "es_MX", "de_DE", "pt_BR", "ar_JO", "hi_IN", "sw_CD")
 _lock = threading.Lock()
 _loaded = {"name": None, "voice": None}   # one voice kept in memory per worker (each is roughly 60 MB)
@@ -45,6 +48,7 @@ def curate(voices_json, limit=150):
         if not _NAME_RE.match(name or ""): continue
         lang = (info.get("language") or {}).get("code") or name.split("-")[0]
         quality = info.get("quality") or name.rsplit("-", 1)[-1]
+        if quality in _DROP_QUALITY: continue
         speakers = int(info.get("num_speakers") or 1)
         rows.append((name, lang, quality, speakers))
     rows.sort(key=lambda r: (0 if r[1].startswith("en") else 1, _LANG_ORDER.index(r[1]) if r[1] in _LANG_ORDER else len(_LANG_ORDER), _QUALITY_RANK.get(r[2], 4), r[0]))
@@ -116,6 +120,71 @@ def cached_preview(voice_id, text, http_get, loader=None):
     with open(tmp, "wb") as f: f.write(audio)
     os.replace(tmp, path)
     return audio
+
+
+# ---- reading text naturally ---------------------------------------------------------------------------------------------------
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]")
+_ABBR = (("e.g.", "for example"), ("i.e.", "that is"), ("etc.", "etcetera"), ("vs.", "versus"), ("Mr.", "Mister"), ("Mrs.", "Missus"), ("Dr.", "Doctor"), ("No.", "Number"))
+
+
+def clean_text(text):
+    """Makes written text easier to read aloud: money and percent in words, no symbols or emojis, one space between words."""
+    t = str(text or "")
+    t = _EMOJI.sub(" ", t)
+    t = re.sub(r"[₦]\s?([0-9][0-9,\.]*)", r"\1 naira", t)
+    t = re.sub(r"\$\s?([0-9][0-9,\.]*)", r"\1 dollars", t)
+    t = re.sub(r"£\s?([0-9][0-9,\.]*)", r"\1 pounds", t)
+    t = re.sub(r"([0-9])\s?%", r"\1 percent", t)
+    t = t.replace("&", " and ").replace("@", " at ").replace("+", " plus ")
+    for a, b in _ABBR: t = t.replace(a, b)
+    t = re.sub(r"https?://\S+", " link ", t)
+    t = re.sub(r"[*#_`~^|<>{}\[\]\\]", " ", t)
+    t = re.sub(r"[ \t]+", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t)
+    return t.strip()
+
+
+_SENT = re.compile(r"(?<=[.!?…])\s+|\n+")
+
+
+def split_pieces(text):
+    """[(sentence, 'sentence' | 'paragraph')]: where the voice should pause longer (after a blank line) or shorter (after a sentence)."""
+    pieces = []
+    for para in re.split(r"\n\s*\n", text):
+        sents = [x.strip() for x in _SENT.split(para) if x and x.strip()]
+        for i, snt in enumerate(sents):
+            while len(snt) > 400:   # very long run-on: cut at a comma or space so one piece never takes too long
+                cut = max(snt.rfind(", ", 0, 400), snt.rfind(" ", 0, 400)); cut = cut if cut > 100 else 400
+                pieces.append((snt[:cut].strip(), "sentence")); snt = snt[cut:].strip(" ,")
+            if snt: pieces.append((snt, "paragraph" if i == len(sents) - 1 else "sentence"))
+    return pieces
+
+
+def _read_wav(data):
+    with wave.open(io.BytesIO(data), "rb") as w: return w.getparams(), w.readframes(w.getnframes())
+
+
+def synthesize_long(voice_id, text, speed, pause, http_get, loader=None, budget=TIME_BUDGET_SECONDS, clock=time.monotonic):
+    """Reads any length of text sentence by sentence with natural pauses and returns one WAV. Stops (raising) if it would run out of time."""
+    pieces = split_pieces(clean_text(text))
+    if not pieces: raise ValueError("nothing to read")
+    pause = min(1.5, max(0.0, float(pause)))
+    start, parts, params = clock(), [], None
+    for snt, kind in pieces:
+        if clock() - start > budget: raise TimeoutError("this text took too long to read")
+        p, frames = _read_wav(synthesize(voice_id, snt, speed, http_get, loader))
+        if params is None: params = p
+        parts.append((frames, kind))
+    width, rate, chans = params.sampwidth, params.framerate, params.nchannels
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(chans); w.setsampwidth(width); w.setframerate(rate)
+        for i, (frames, kind) in enumerate(parts):
+            w.writeframes(frames)
+            if i < len(parts) - 1:
+                secs = pause * (2.2 if kind == "paragraph" else 1.0)
+                w.writeframes(b"\x00" * (int(rate * secs) * width * chans))
+    return out.getvalue()
 
 
 def synthesize(voice_id, text, speed, http_get, loader=None):
