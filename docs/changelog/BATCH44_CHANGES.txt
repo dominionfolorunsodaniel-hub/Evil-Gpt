@@ -50,3 +50,12 @@ Free voice engine (Piper)
 - Not tested with the real piper package here (no internet in the build sandbox): test on Render. Clip length is limited to 2,000 characters on Piper.
 - Build step now pre-downloads the free-plan voices (prefetch_voices.py) into the project's voices/ folder, so the first clip is fast and restarts forget nothing. It never fails the build.
 - render.yaml runs 1 worker with 8 threads (was 2 workers x 4) to save memory on a small server. If you set the start command in the Render dashboard, change it to: gunicorn --workers 1 --threads 8 --timeout 120 app:app
+
+Voice payments and honest plans (after first feedback)
+- On the free Piper engine, plan PRICES are unchanged but characters are 20% of the Google-sized amounts (PIPER_CHAR_FACTOR, default 0.2), Custom voices and Commercial use are not claimed, and the voice count never exceeds the voices that really exist. The page says plainly what Piper is (2,000 characters per clip, WAV).
+- "Choose" opens a payment window with bank name, account name and number (copy button), the exact amount and what you get. The person attaches the payment screenshot and taps Send: the order and screenshot go together, so there is no separate "I have paid" step.
+- Admins get a notification ("New voice payment from ...") and see the screenshot with Approve / Reject in Voice Studio. The customer is notified when it is confirmed or rejected.
+- If the server returns a web page instead of the voice (a security check or a restart), the page now says so clearly instead of "Something went wrong".
+- Piper frees the previous voice's memory before loading another.
+- Voice preview: picking a voice (or tapping "Hear it") plays "Hi, this is my voice..." in that voice. Free, made once per voice and then remembered, rate limited.
+- Found in the Render logs: the Deep provider (DeepSeek) answered "402 Insufficient Balance", so every Deep message first failed there and then fell back to Groq. It is now paused for an hour after a no-balance or bad-key error (60 seconds for other errors). To stop it for good, top up DeepSeek or delete DEEP_API_KEY, DEEP_BASE_URL and DEEP_MODEL in Render.
