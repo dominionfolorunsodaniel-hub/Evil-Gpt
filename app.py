@@ -302,6 +302,8 @@ SCHEMA = [
     "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS voice_free_left INTEGER NOT NULL DEFAULT 0",
     "CREATE TABLE IF NOT EXISTS evil_voice_orders (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, kind VARCHAR(8) NOT NULL, plan VARCHAR(16), amount_ngn BIGINT NOT NULL, chars BIGINT NOT NULL, note VARCHAR(200), status VARCHAR(12) NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ)",
     "CREATE INDEX IF NOT EXISTS evil_voice_orders_user_idx ON evil_voice_orders(user_id, status)",
+    "ALTER TABLE evil_voice_orders ADD COLUMN IF NOT EXISTS proof_mime VARCHAR(40)",
+    "ALTER TABLE evil_voice_orders ADD COLUMN IF NOT EXISTS proof_data BYTEA",
     "CREATE TABLE IF NOT EXISTS evil_api_topups (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, amount_ngn BIGINT NOT NULL, note VARCHAR(200), status VARCHAR(12) NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ)",
     "CREATE INDEX IF NOT EXISTS evil_api_topups_status_idx ON evil_api_topups(status, created_at)",
     "CREATE TABLE IF NOT EXISTS evil_notes (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, conversation_id UUID REFERENCES evil_conversations(id) ON DELETE SET NULL, title VARCHAR(120) NOT NULL DEFAULT '', content TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
@@ -573,8 +575,10 @@ def chat_create(sampling=True, trim=True, **kw):
             if pens and any(w in str(exc).lower() for w in ("top_p", "penalty", "unsupported", "unrecognized", "unknown")):
                 try: return client.chat.completions.create(**k2)
                 except Exception as exc2: exc = exc2
-            _EXT_DOWN_UNTIL[0] = time.time() + 60
-            log.warning("Deep provider failed (%s: %s); using Groq for now", type(exc).__name__, str(exc)[:160])
+            # No balance / bad key will not fix itself in a minute, so stop trying for an hour instead of failing on every Deep message.
+            blocked = getattr(exc, "status_code", None) in (401, 402, 403) or "insufficient" in str(exc).lower()
+            _EXT_DOWN_UNTIL[0] = time.time() + (3600 if blocked else 60)
+            log.warning("Deep provider failed (%s: %s); using Groq for %s", type(exc).__name__, str(exc)[:160], "the next hour (check its balance or key)" if blocked else "now")
     model = str(kw.get("model", "")); extra = {}
     if "gpt-oss" in model:
         kw["max_tokens"] = max(int(kw.get("max_tokens") or 1000) + 800, 1200)
@@ -1904,11 +1908,26 @@ def _voice_give_back(uid, n):
     q_run("UPDATE evil_users SET voice_chars = voice_chars + %s WHERE id=%s", (int(n), uid))
 
 
+PIPER_CHAR_FACTOR = _env_float("PIPER_CHAR_FACTOR", 0.2, 0.01, 10)   # on the free Piper engine paid plans give this share of the Google-sized character amounts (prices stay the same)
+
+
+def _scaled(chars, is_free=False):
+    if voice_engine() != "piper" or is_free: return int(chars)
+    return max(500, int(round(chars * PIPER_CHAR_FACTOR / 500.0)) * 500)
+
+
+def _voice_plan_view(p):
+    """The plan as we honestly describe it for the engine in use. Piper has no cloning and is standard quality, so it never claims either."""
+    d = voicepol.plan_public(p); d["priceNgn"] = _voice_price(p["price_ngn"]); d["chars"] = _scaled(p["chars"], p["key"] == "free")
+    if voice_engine() == "piper":
+        d["customVoices"] = 0; d["commercial"] = False
+        n = len(voice_catalog())
+        if n: d["voices"] = min(d["voices"], n)
+    return d
+
+
 def _voice_plans_public():
-    out = []
-    for p in voicepol.PLANS:
-        d = voicepol.plan_public(p); d["priceNgn"] = _voice_price(p["price_ngn"]); out.append(d)
-    return out
+    return [_voice_plan_view(p) for p in voicepol.PLANS]
 
 
 @app.get("/api/voice/overview")
@@ -1917,9 +1936,9 @@ def voice_overview():
     u = request.user; st = voice_state(u["id"])
     bank = q_one("SELECT account_name, account_number, bank_name FROM evil_payment_settings WHERE id=1")
     orders = q_all("SELECT id,kind,plan,amount_ngn,chars,status,created_at FROM evil_voice_orders WHERE user_id=%s ORDER BY id DESC LIMIT 5", (u["id"],))
-    return jsonify({"enabled": voice_enabled(), "engine": voice_engine(), "plan": voicepol.plan_public(st["plan"]), "planExpiresAt": iso(st["expires"]) if st["expires"] else None,
+    return jsonify({"enabled": voice_enabled(), "engine": voice_engine(), "plan": _voice_plan_view(st["plan"]), "planExpiresAt": iso(st["expires"]) if st["expires"] else None,
                     "freeLeft": st["free"], "boughtChars": st["paid"], "totalChars": st["free"] + st["paid"], "maxText": voice_max_text(),
-                    "plans": _voice_plans_public(), "pack": {"chars": voicepol.PACK["chars"], "priceNgn": _voice_price(voicepol.PACK["price_ngn"])},
+                    "plans": _voice_plans_public(), "pack": {"chars": _scaled(voicepol.PACK["chars"]), "priceNgn": _voice_price(voicepol.PACK["price_ngn"])},
                     "bank": dict(bank) if bank else None, "isAdmin": bool(u["is_admin"]),
                     "orders": [{"id": o["id"], "kind": o["kind"], "plan": o["plan"], "amountNgn": o["amount_ngn"], "status": o["status"], "createdAt": iso(o["created_at"])} for o in orders]})
 
@@ -1930,6 +1949,37 @@ def voice_list():
     st = voice_state(request.user["id"]); cat = voice_catalog()
     mine = voicepol.voices_for(cat, st["plan"]); n_mine = len(mine)
     return jsonify({"voices": [{**v, "locked": False} for v in mine] + [{**v, "locked": True} for v in cat[n_mine:]], "allowed": n_mine, "total": len(cat)})
+
+
+_PREVIEW_CACHE = {}
+
+
+@app.get("/api/voice/preview")
+@login_required
+@limited("voiceprev", 20, 60, per="user")
+def voice_preview():
+    """Plays a short 'this is my voice' sample so people can choose. Free (no characters used); made once per voice and then remembered."""
+    if not voice_enabled(): return err("Voice Studio isn't switched on yet.", 503)
+    vid = str(request.args.get("voice") or "")
+    v = next((x for x in voice_catalog() if x["id"] == vid), None)
+    if not v: return err("Voice not found.", 404)
+    text = voicepol.preview_text(v["lang"])
+    try:
+        if voice_engine() == "piper":
+            audio, mime = vyra_piper.cached_preview(vid, text, requests.get), "audio/wav"
+        else:
+            audio, mime = _PREVIEW_CACHE.get(vid), "audio/mpeg"
+            if not audio:
+                r = requests.post("https://texttospeech.googleapis.com/v1/text:synthesize", headers={"X-Goog-Api-Key": GOOGLE_TTS_API_KEY},
+                                  json={"input": {"text": text}, "voice": {"languageCode": v["lang"], "name": vid}, "audioConfig": {"audioEncoding": "MP3"}}, timeout=30)
+                if r.status_code != 200: raise RuntimeError(f"provider {r.status_code}")
+                audio = base64.b64decode(r.json().get("audioContent") or "")
+                if not audio: raise RuntimeError("empty audio")
+                if len(_PREVIEW_CACHE) < 200: _PREVIEW_CACHE[vid] = audio
+    except Exception as e:
+        log.warning("voice preview failed: %s", type(e).__name__)
+        return err("Couldn't play that voice right now. Please try again.", 502)
+    return Response(audio, mimetype=mime)
 
 
 @app.post("/api/voice/generate")
@@ -1972,25 +2022,45 @@ def voice_generate():
 @login_required
 @limited("voiceorder", 10, 3600, per="user", closed=True)
 def voice_order():
-    u = request.user; d = body(); kind = str(d.get("kind") or "")
+    """The person pays by bank transfer, attaches the screenshot and sends both in one step. The admin is notified and confirms."""
+    u = request.user; kind = str(request.form.get("kind") or "")
     if kind == "plan":
-        p = voicepol.PLAN_BY_KEY.get(str(d.get("plan") or ""))
+        p = voicepol.PLAN_BY_KEY.get(str(request.form.get("plan") or ""))
         if not p or p["key"] == "free": return err("Pick a plan.")
-        amount, chars, plan = _voice_price(p["price_ngn"]), p["chars"], p["key"]
+        amount, chars, plan, what = _voice_price(p["price_ngn"]), _scaled(p["chars"]), p["key"], f"{p['name']} plan"
     elif kind == "pack":
-        amount, chars, plan = _voice_price(voicepol.PACK["price_ngn"]), voicepol.PACK["chars"], None
+        amount, chars, plan, what = _voice_price(voicepol.PACK["price_ngn"]), _scaled(voicepol.PACK["chars"]), None, "top-up pack"
     else: return err("Pick a plan or a top-up pack.")
+    f = request.files.get("screenshot")
+    if not f: return err("Attach your payment screenshot, then tap Send.")
+    data = f.read()
+    if len(data) > 5 * 1024 * 1024: return err("Screenshot is too big. Maximum is 5 MB.")
+    mime = sniff_image(data)
+    if not mime: return err("Upload a PNG, JPG, WEBP or GIF image.")
     if (q_one("SELECT COUNT(*) AS n FROM evil_voice_orders WHERE user_id=%s AND status='pending'", (u["id"],)) or {}).get("n", 0) >= 3:
         return err("You already have 3 payments waiting for approval.")
-    q_run("INSERT INTO evil_voice_orders(user_id,kind,plan,amount_ngn,chars,note) VALUES (%s,%s,%s,%s,%s,%s)", (u["id"], kind, plan, amount, chars, str(d.get("note") or "")[:200]))
-    return jsonify({"ok": True, "amountNgn": amount})
+    q_run("INSERT INTO evil_voice_orders(user_id,kind,plan,amount_ngn,chars,note,proof_mime,proof_data) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+          (u["id"], kind, plan, amount, chars, str(request.form.get("note") or "")[:200], mime, psycopg2.Binary(data)))
+    q_run("INSERT INTO evil_notifications(user_id,message) SELECT id,%s FROM evil_users WHERE is_admin=TRUE", (f"New voice payment from {u['username']}: {what}, ₦{amount:,}. Open Voice Studio to check the screenshot and confirm.",))
+    return jsonify({"ok": True, "amountNgn": amount, "message": "Screenshot received. We'll add your characters as soon as we confirm the payment, and you'll get a notification."})
+
+
+@app.get("/api/admin/voice/proof/<int:oid>")
+@admin_required
+def admin_voice_proof(oid):
+    row = q_one("SELECT proof_mime, proof_data FROM evil_voice_orders WHERE id=%s", (oid,))
+    if not row or not row["proof_data"]: return err("Not found.", 404)
+    data = row["proof_data"]
+    if isinstance(data, str): data = bytes.fromhex(data[2:]) if data.startswith("\\x") else data.encode()
+    mime = row["proof_mime"] if row["proof_mime"] in ("image/png", "image/jpeg", "image/webp", "image/gif") else "application/octet-stream"
+    return Response(bytes(data), mimetype=mime, headers={"Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/admin/voice/orders")
 @admin_required
 def admin_voice_orders():
-    rows = q_all("SELECT o.id,o.kind,o.plan,o.amount_ngn,o.chars,o.note,u.username FROM evil_voice_orders o JOIN evil_users u ON u.id=o.user_id WHERE o.status='pending' ORDER BY o.id", ())
-    return jsonify({"orders": [{"id": r["id"], "username": r["username"], "kind": r["kind"], "plan": r["plan"], "amountNgn": r["amount_ngn"], "chars": r["chars"], "note": r["note"] or ""} for r in rows]})
+    rows = q_all("SELECT o.id,o.kind,o.plan,o.amount_ngn,o.chars,o.note,(o.proof_data IS NOT NULL) AS has_proof,u.username FROM evil_voice_orders o JOIN evil_users u ON u.id=o.user_id WHERE o.status='pending' ORDER BY o.id", ())
+    return jsonify({"orders": [{"id": r["id"], "username": r["username"], "kind": r["kind"], "plan": r["plan"], "amountNgn": r["amount_ngn"], "chars": r["chars"], "note": r["note"] or "", "hasProof": bool(r["has_proof"])} for r in rows]})
 
 
 @app.post("/api/admin/voice/orders/<int:oid>/<action>")
@@ -2011,6 +2081,7 @@ def admin_voice_order_action(oid, action):
                       (t["plan"], t["chars"], t["plan"], voicepol.PLAN_DAYS, t["user_id"]))
         else:
             q_run("UPDATE evil_users SET voice_chars = voice_chars + %s WHERE id=%s", (t["chars"], t["user_id"]))
+    q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (t["user_id"], f"Your voice payment was confirmed. {int(t['chars']):,} characters were added." if action == "approve" else "We couldn't confirm your voice payment. Please check it and send the screenshot again."))
     audit(request.user["username"], f"voice_order_{action}", f"order {oid} user {t['user_id']} {t['kind']} {t['plan'] or ''} NGN {t['amount_ngn']}")
     return jsonify({"ok": True})
 

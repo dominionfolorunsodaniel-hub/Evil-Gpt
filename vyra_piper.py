@@ -100,6 +100,24 @@ def ensure_files(name, http_get):
     return onnx
 
 
+def cached_preview(voice_id, text, http_get, loader=None):
+    """The short 'this is my voice' sample. Made once per voice, then served from disk, so repeated taps cost nothing."""
+    parsed = parse_id(voice_id)
+    if not parsed: raise ValueError("bad voice id")
+    name, speaker = parsed
+    d = os.path.join(VOICE_DIR, "previews")
+    try: os.makedirs(d, exist_ok=True)
+    except OSError: d = "/tmp/vyra-voices/previews"; os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f"{name}{'' if speaker is None else '_' + str(speaker)}.wav")
+    if os.path.exists(path):
+        with open(path, "rb") as f: return f.read()
+    audio = synthesize(voice_id, text, 1.0, http_get, loader)
+    tmp = path + ".part"
+    with open(tmp, "wb") as f: f.write(audio)
+    os.replace(tmp, path)
+    return audio
+
+
 def synthesize(voice_id, text, speed, http_get, loader=None):
     """Returns WAV bytes. `loader` exists so tests can run without the real piper package."""
     parsed = parse_id(voice_id)
@@ -109,6 +127,7 @@ def synthesize(voice_id, text, speed, http_get, loader=None):
     with _lock:   # one clip at a time per worker keeps memory and CPU in check on a small server
         if _loaded["name"] != name:
             _loaded["voice"] = None
+            import gc; gc.collect()   # hand the old voice's memory back before loading the next one
             if loader is None:
                 from piper import PiperVoice
                 loader = PiperVoice.load

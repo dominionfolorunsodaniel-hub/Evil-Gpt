@@ -99,5 +99,15 @@ def can_use_voice(catalog, plan, voice_id):
     return any(v["id"] == voice_id for v in voices_for(catalog, plan))
 
 
+_PREVIEW = {"en": "Hi, this is my voice. I can read your text out loud for you.", "fr": "Bonjour, voici ma voix. Je peux lire votre texte à voix haute.",
+            "es": "Hola, esta es mi voz. Puedo leer tu texto en voz alta.", "de": "Hallo, das ist meine Stimme. Ich kann deinen Text vorlesen.",
+            "pt": "Olá, esta é a minha voz. Posso ler o seu texto em voz alta."}
+
+
+def preview_text(lang):
+    """The sentence a voice says when someone taps it to hear it."""
+    return _PREVIEW.get(str(lang or "en").split("-")[0].split("_")[0].lower(), _PREVIEW["en"])
+
+
 def plan_public(p):
     return {"key": p["key"], "name": p["name"], "priceNgn": p["price_ngn"], "chars": p["chars"], "voices": p["voices"], "customVoices": p["custom_voices"], "commercial": p["commercial"]}
