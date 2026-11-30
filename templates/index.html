@@ -317,7 +317,7 @@
         <div id="voice-off" class="api-trial warn hidden" role="status">Voice Studio is not switched on yet. Please check back soon.</div>
         <div class="card api-card" style="max-width:760px">
           <div class="stat-row" id="voice-stats"></div>
-          <label class="field">Voice<select id="voice-pick" class="input"></select></label>
+          <label class="field">Voice <span class="muted tiny">(pick one and it will say "this is my voice")</span><span style="display:flex;gap:8px"><select id="voice-pick" class="input" style="flex:1"></select><button type="button" class="btn" id="voice-preview">&#9654; Hear it</button></span></label>
           <label class="field">Text<textarea id="voice-text" class="input" rows="6" placeholder="Type what you want the voice to say..."></textarea></label>
           <div class="muted tiny" id="voice-count" style="text-align:right"></div>
           <div style="display:flex;gap:16px;flex-wrap:wrap">
@@ -330,7 +330,6 @@
         <div class="card api-card" style="max-width:760px"><h3>Plans</h3><p class="muted tiny" id="voice-plan-note"></p>
           <div class="tbl-wrap"><table class="api-tbl"><thead><tr><th>Plan</th><th>Per month</th><th>Characters</th><th>Voices</th><th>Custom voices</th><th></th></tr></thead><tbody id="voice-plans"></tbody></table></div>
           <p class="muted tiny" id="voice-bank" style="margin-top:10px"></p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="voice-note" class="input" maxlength="200" placeholder="Transfer reference or name" style="flex:1;min-width:150px"></div>
           <div id="voice-orders" class="tiny" style="margin-top:8px"></div>
         </div>
         <div class="card api-card" style="max-width:760px"><h3>Custom voices</h3><p class="muted tiny">Coming soon on Creator and above: add your own voice, with a short recorded consent check so nobody can copy a voice that is not theirs.</p></div>
