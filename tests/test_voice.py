@@ -85,13 +85,46 @@ def test_generate_returns_mp3(client, monkeypatch):
     assert r.status_code == 200 and r.mimetype == "audio/mpeg" and r.data == b"ID3audio"
 
 
-def test_order_price_comes_from_server_not_client(client, monkeypatch):
-    ins = []
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+
+
+def order_post(client, data, shot=True):
+    import io
+    if shot: data = {**data, "screenshot": (io.BytesIO(PNG), "pay.png")}
+    return client.post("/api/voice/orders", data=data, content_type="multipart/form-data", headers=H)
+
+
+def test_order_price_comes_from_server_and_admins_are_told(client, monkeypatch):
+    ins, notes = [], []
     monkeypatch.setattr(vyra, "q_one", lambda sql, p=None: {"n": 0})
-    monkeypatch.setattr(vyra, "q_run", lambda sql, p=None: ins.append(p) or 1)
-    r = client.post("/api/voice/orders", json={"kind": "plan", "plan": "pro", "amountNgn": 1}, headers=H)
-    assert r.status_code == 200 and ins[0][3] == 25000 and ins[0][4] == 200000
-    assert client.post("/api/voice/orders", json={"kind": "plan", "plan": "free"}, headers=H).status_code == 400
+    def q_run(sql, p=None):
+        (notes if "evil_notifications" in sql else ins).append(p); return 1
+    monkeypatch.setattr(vyra, "q_run", q_run)
+    monkeypatch.setattr(vyra, "GOOGLE_TTS_API_KEY", "k")   # Google-sized amounts for this test
+    r = order_post(client, {"kind": "plan", "plan": "pro", "amountNgn": "1"})
+    assert r.status_code == 200 and ins[0][3] == 25000 and ins[0][4] == 200000 and ins[0][6] == "image/png"
+    assert notes and "New voice payment from dev" in notes[0][0] and "25,000" in notes[0][0]
+
+
+def test_order_without_screenshot_or_with_fake_image_is_refused(client, monkeypatch):
+    monkeypatch.setattr(vyra, "q_one", lambda sql, p=None: {"n": 0}); monkeypatch.setattr(vyra, "q_run", lambda *a, **k: 1)
+    assert order_post(client, {"kind": "plan", "plan": "pro"}, shot=False).status_code == 400
+    import io
+    r = client.post("/api/voice/orders", data={"kind": "plan", "plan": "pro", "screenshot": (io.BytesIO(b"<html>"), "x.png")}, content_type="multipart/form-data", headers=H)
+    assert r.status_code == 400
+    assert order_post(client, {"kind": "plan", "plan": "free"}).status_code == 400
+
+
+def test_piper_plans_keep_prices_but_shrink_characters_and_drop_cloning(client, monkeypatch):
+    monkeypatch.setattr(vyra, "GOOGLE_TTS_API_KEY", ""); monkeypatch.setattr(vyra, "VOICE_ENGINE", "")
+    monkeypatch.setattr(vyra.vyra_piper, "available", lambda: True)
+    monkeypatch.setitem(vyra._VOICE_CACHE, "voices", [{"id": f"piper:en_US-v{i}-medium", "lang": "en-US", "gender": "Neutral", "quality": 1} for i in range(40)])
+    monkeypatch.setitem(vyra._VOICE_CACHE, "at", __import__("time").time())
+    plans = {p["key"]: p for p in vyra._voice_plans_public()}
+    assert plans["pro"]["priceNgn"] == 25000 and plans["pro"]["chars"] == 40000
+    assert plans["free"]["chars"] == 3000 and plans["pro"]["customVoices"] == 0 and plans["pro"]["commercial"] is False
+    assert plans["business"]["voices"] == 40   # never promises more voices than exist
+    assert vyra._scaled(15000) == 3000
 
 
 def test_approve_order_only_once(client, monkeypatch):
@@ -99,3 +132,19 @@ def test_approve_order_only_once(client, monkeypatch):
     monkeypatch.setattr(vyra, "q_one", lambda sql, p=None: None)   # already handled
     monkeypatch.setattr(vyra, "audit", lambda *a, **k: None)
     assert client.post("/api/admin/voice/orders/3/approve", headers=H).status_code == 409
+
+
+def test_preview_text_matches_language():
+    assert "my voice" in v.preview_text("en-GB") and v.preview_text("fr-FR").startswith("Bonjour") and "my voice" in v.preview_text("yo-NG")
+
+
+def test_preview_route_plays_cached_sample_and_rejects_unknown_voice(client, monkeypatch):
+    monkeypatch.setattr(vyra, "GOOGLE_TTS_API_KEY", "")
+    monkeypatch.setattr(vyra.vyra_piper, "available", lambda: True)
+    cat = [{"id": "piper:en_US-a-medium", "lang": "en-US", "gender": "Neutral", "quality": 1}]
+    monkeypatch.setitem(vyra._VOICE_CACHE, "voices", cat)
+    seen = []
+    monkeypatch.setattr(vyra.vyra_piper, "cached_preview", lambda vid, text, get, loader=None: seen.append(text) or b"RIFFxx")
+    r = client.get("/api/voice/preview?voice=piper:en_US-a-medium", headers=H)
+    assert r.status_code == 200 and r.mimetype == "audio/wav" and "this is my voice" in seen[0]
+    assert client.get("/api/voice/preview?voice=piper:../x", headers=H).status_code == 404

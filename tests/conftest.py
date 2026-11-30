@@ -21,6 +21,7 @@ except ImportError:
     pg.pool = _stub("psycopg2.pool", ThreadedConnectionPool=object)
     pg.errors = _stub("psycopg2.errors")
     pg.extras = _stub("psycopg2.extras", RealDictCursor=object)
+    pg.Binary = lambda b: bytes(b)
 
 try:
     import openai  # noqa: F401

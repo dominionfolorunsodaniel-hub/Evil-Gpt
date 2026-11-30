@@ -129,3 +129,15 @@ def test_unwritable_project_folder_falls_back_to_tmp(tmp_path, monkeypatch):
     except Exception: pass
     assert p.VOICE_DIR == "/tmp/vyra-voices"
     monkeypatch.setattr(p, "VOICE_DIR", str(tmp_path))
+
+
+def test_preview_is_made_once_then_read_from_disk(tmp_path, monkeypatch):
+    monkeypatch.setattr(p, "VOICE_DIR", str(tmp_path)); monkeypatch.setitem(p._loaded, "name", None)
+    made = []
+    def loader(path): made.append(path); return fake_voice()
+    get = lambda url, timeout=0: Resp()
+    a = p.cached_preview("piper:en_US-lessac-medium", "this is my voice", get, loader=loader)
+    b = p.cached_preview("piper:en_US-lessac-medium", "this is my voice", get, loader=loader)
+    assert a == b and a[:4] == b"RIFF" and len(made) == 1
+    assert (tmp_path / "previews" / "en_US-lessac-medium.wav").exists()
+    with pytest.raises(ValueError): p.cached_preview("piper:../../x", "hi", get)

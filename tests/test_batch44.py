@@ -205,3 +205,25 @@ def test_chat_create_passes_thinking_effort_and_does_not_leak_it(monkeypatch):
     got.clear()
     vyra.chat_create(sampling=False, model=vyra.GROQ_MODEL, messages=[{"role": "user", "content": "hi"}], max_tokens=100, effort="bogus")
     assert got["reasoning_effort"] == vyra.REASONING_EFFORT   # an invalid value is ignored, not sent
+
+
+def test_unfunded_deep_provider_is_paused_for_an_hour_not_a_minute(monkeypatch):
+    import time
+    class Boom(Exception): status_code = 402
+    calls = []
+    class Fake:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kw):
+                    calls.append(kw["model"])
+                    if kw["model"] == "deep-x": raise Boom("Insufficient Balance")
+                    return "groq-ok"
+    monkeypatch.setattr(vyra, "DEEP_API_KEY", "k"); monkeypatch.setattr(vyra, "DEEP_MODEL", "deep-x")
+    monkeypatch.setattr(vyra, "OpenAI", lambda **kw: Fake); monkeypatch.setattr(vyra, "make_client", lambda: Fake)
+    vyra._EXT_DOWN_UNTIL[0] = 0.0
+    assert vyra.chat_create(sampling=False, model=vyra.GROQ_MODEL, messages=[{"role": "user", "content": "hi"}], max_tokens=50) == "groq-ok"
+    assert vyra._EXT_DOWN_UNTIL[0] - time.time() > 3000
+    calls.clear()
+    vyra.chat_create(sampling=False, model=vyra.GROQ_MODEL, messages=[{"role": "user", "content": "hi"}], max_tokens=50)
+    assert "deep-x" not in calls   # skipped while paused
