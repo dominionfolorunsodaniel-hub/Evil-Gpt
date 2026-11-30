@@ -80,7 +80,7 @@ def test_piper_is_the_default_when_no_google_key(client):
 def test_route_returns_wav_and_charges(client, monkeypatch):
     c, cat = client; took = []
     monkeypatch.setattr(vyra, "_voice_take", lambda uid, n: took.append(n) or {"id": uid})
-    monkeypatch.setattr(vyra.vyra_piper, "synthesize", lambda *a, **k: b"RIFFxxxx")
+    monkeypatch.setattr(vyra.vyra_piper, "synthesize_long", lambda *a, **k: b"RIFFxxxx")
     r = c.post("/api/voice/generate", json={"text": "Hello world", "voice": cat[0]["id"]}, headers=H)
     assert r.status_code == 200 and r.mimetype == "audio/wav" and took == [11]
 
@@ -89,7 +89,7 @@ def test_route_refunds_when_engine_fails(client, monkeypatch):
     c, cat = client; gave = []
     monkeypatch.setattr(vyra, "_voice_take", lambda uid, n: {"id": uid}); monkeypatch.setattr(vyra, "_voice_give_back", lambda uid, n: gave.append(n))
     def boom(*a, **k): raise RuntimeError("voice download failed")
-    monkeypatch.setattr(vyra.vyra_piper, "synthesize", boom)
+    monkeypatch.setattr(vyra.vyra_piper, "synthesize_long", boom)
     r = c.post("/api/voice/generate", json={"text": "Hello world", "voice": cat[0]["id"]}, headers=H)
     assert r.status_code == 502 and gave == [11]
 
@@ -97,7 +97,7 @@ def test_route_refunds_when_engine_fails(client, monkeypatch):
 def test_route_enforces_piper_length_limit_before_charging(client, monkeypatch):
     c, cat = client; took = []
     monkeypatch.setattr(vyra, "_voice_take", lambda uid, n: took.append(n) or {"id": uid})
-    r = c.post("/api/voice/generate", json={"text": "a" * 2500, "voice": cat[0]["id"]}, headers=H)
+    r = c.post("/api/voice/generate", json={"text": "a" * 3500, "voice": cat[0]["id"]}, headers=H)
     assert r.status_code == 400 and not took
 
 
@@ -141,3 +141,35 @@ def test_preview_is_made_once_then_read_from_disk(tmp_path, monkeypatch):
     assert a == b and a[:4] == b"RIFF" and len(made) == 1
     assert (tmp_path / "previews" / "en_US-lessac-medium.wav").exists()
     with pytest.raises(ValueError): p.cached_preview("piper:../../x", "hi", get)
+
+
+def test_text_is_cleaned_for_speaking():
+    t = p.clean_text("Pay ₦1,500 (20% off) & get $5 😀 at https://x.com/a **now**")
+    assert "1,500 naira" in t and "20 percent" in t and " and " in t and "5 dollars" in t and "link" in t
+    assert "😀" not in t and "*" not in t and "http" not in t
+
+
+def test_text_splits_into_sentences_with_paragraph_pauses():
+    pieces = p.split_pieces("Hello there. How are you?\n\nSecond paragraph here.")
+    assert [x[0] for x in pieces] == ["Hello there.", "How are you?", "Second paragraph here."]
+    assert [x[1] for x in pieces] == ["sentence", "paragraph", "paragraph"]
+    long = p.split_pieces("word " * 300)
+    assert all(len(x[0]) <= 400 for x in long) and len(long) > 1
+
+
+def test_long_text_is_joined_with_silence_and_stops_on_time(tmp_path, monkeypatch):
+    import wave, io
+    monkeypatch.setattr(p, "VOICE_DIR", str(tmp_path)); monkeypatch.setitem(p._loaded, "name", None)
+    get = lambda url, timeout=0: Resp()
+    loader = lambda path: fake_voice(b"\x01\x00" * 2205)   # 0.1 s of sound per sentence at 22050 Hz
+    out = p.synthesize_long("piper:en_US-lessac-medium", "One. Two. Three.", 1.0, 0.5, get, loader=loader)
+    with wave.open(io.BytesIO(out)) as w: secs = w.getnframes() / w.getframerate()
+    assert abs(secs - (0.3 + 2 * 0.5)) < 0.01   # three sentences plus two half-second pauses
+    ticks = iter([0, 0, 200, 200, 200])
+    with pytest.raises(TimeoutError): p.synthesize_long("piper:en_US-lessac-medium", "One. Two. Three.", 1.0, 0.3, get, loader=loader, clock=lambda: next(ticks))
+
+
+def test_poor_quality_voices_are_not_offered():
+    d = {"en_US-ok-medium": {"language": {"code": "en_US"}, "quality": "medium", "num_speakers": 1},
+         "en_US-bad-x_low": {"language": {"code": "en_US"}, "quality": "x_low", "num_speakers": 1}}
+    assert [v["id"] for v in p.curate(d)] == ["piper:en_US-ok-medium"]
