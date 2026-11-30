@@ -5,7 +5,7 @@ chat (Deep/Fast), personas, custom persona, Image Studio, plans, daily check-in,
 leaderboard, notifications, email-code verification with admin approval, 2-day trial,
 admin console (users / payments / OTPs / broadcast), payment proof upload.
 """
-import os, re, io, math, json, uuid, hmac, hashlib, secrets, logging, smtplib, threading, time, zipfile
+import os, re, io, base64, math, json, uuid, hmac, hashlib, secrets, logging, smtplib, threading, time, zipfile
 from urllib.parse import quote, urlparse
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -24,6 +24,8 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from openai import OpenAI
 
 import vyra_api_policy as apipol
+import vyra_voice as voicepol
+import vyra_piper
 from vyra_memory import rank_memories
 
 BRAND = "Vyra AI"
@@ -293,6 +295,13 @@ SCHEMA = [
     "UPDATE evil_users u SET api_trial_started_at = k.first_key, api_trial_ends_at = k.first_key + INTERVAL '30 days' FROM (SELECT user_id, MIN(created_at) AS first_key FROM evil_api_keys GROUP BY user_id) k WHERE k.user_id = u.id AND u.api_trial_started_at IS NULL",
     "CREATE TABLE IF NOT EXISTS evil_api_usage (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, key_id BIGINT REFERENCES evil_api_keys(id) ON DELETE SET NULL, model VARCHAR(40) NOT NULL, in_tokens INT NOT NULL, out_tokens INT NOT NULL, cost_micro BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS evil_api_usage_user_idx ON evil_api_usage(user_id, created_at)",
+    "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS voice_plan VARCHAR(16) NOT NULL DEFAULT 'free'",
+    "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS voice_plan_expires_at TIMESTAMPTZ",
+    "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS voice_chars BIGINT NOT NULL DEFAULT 0",
+    "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS voice_free_month VARCHAR(7)",
+    "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS voice_free_left INTEGER NOT NULL DEFAULT 0",
+    "CREATE TABLE IF NOT EXISTS evil_voice_orders (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, kind VARCHAR(8) NOT NULL, plan VARCHAR(16), amount_ngn BIGINT NOT NULL, chars BIGINT NOT NULL, note VARCHAR(200), status VARCHAR(12) NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ)",
+    "CREATE INDEX IF NOT EXISTS evil_voice_orders_user_idx ON evil_voice_orders(user_id, status)",
     "CREATE TABLE IF NOT EXISTS evil_api_topups (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, amount_ngn BIGINT NOT NULL, note VARCHAR(200), status VARCHAR(12) NOT NULL DEFAULT 'pending', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), reviewed_at TIMESTAMPTZ)",
     "CREATE INDEX IF NOT EXISTS evil_api_topups_status_idx ON evil_api_topups(status, created_at)",
     "CREATE TABLE IF NOT EXISTS evil_notes (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, conversation_id UUID REFERENCES evil_conversations(id) ON DELETE SET NULL, title VARCHAR(120) NOT NULL DEFAULT '', content TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
@@ -841,7 +850,7 @@ def headers(resp):
         resp.headers.setdefault("Content-Security-Policy",
             "default-src 'self'; img-src 'self' data: blob: https://image.pollinations.ai https://*.pollinations.ai; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
-            "script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+            "media-src 'self' blob:; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
     if request.path.startswith("/api/"): resp.headers["Cache-Control"] = "no-store"
     return resp
 
@@ -1825,6 +1834,184 @@ def admin_dev_grant():
     if not t: return err("User not found.", 404)
     api_credit_adjust(t["id"], int(usd * 1e6))
     audit(request.user["username"], "dev_credit_grant", f"user {t['id']} {usd:+.2f} USD")
+    return jsonify({"ok": True})
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Voice Studio: text to speech (Google Cloud Text-to-Speech). Needs GOOGLE_TTS_API_KEY. Paid with characters, bought by bank transfer.
+# ---------------------------------------------------------------------------------------------------------------------
+GOOGLE_TTS_API_KEY = os.environ.get("GOOGLE_TTS_API_KEY", "").strip()
+VOICE_ENGINE = os.environ.get("VOICE_ENGINE", "").strip().lower()   # "piper" (free, runs on this server) or "google"; blank = google if a key is set, else piper
+
+
+def voice_engine():
+    return VOICE_ENGINE if VOICE_ENGINE in ("piper", "google") else ("google" if GOOGLE_TTS_API_KEY else "piper")
+
+
+def voice_enabled():
+    return bool(GOOGLE_TTS_API_KEY) if voice_engine() == "google" else vyra_piper.available()
+
+
+def voice_max_text():
+    return vyra_piper.MAX_TEXT_CHARS if voice_engine() == "piper" else voicepol.MAX_TEXT_CHARS
+
+
+VOICE_PRICE_MULTIPLIER = _env_float("VOICE_PRICE_MULTIPLIER", 1.0, 0.1, 20)   # 1.0 = the prices in vyra_voice.py; 1.5 = 50% dearer
+_VOICE_CACHE = {"at": 0.0, "voices": []}
+
+
+def _voice_price(ngn): return int(round(int(ngn) * VOICE_PRICE_MULTIPLIER / 100.0)) * 100 if ngn else 0
+
+
+def voice_catalog():
+    """The 150 voices we offer, cached for 6 hours. Falls back to the last good list (or an empty one) if Google is unreachable."""
+    if _VOICE_CACHE["voices"] and time.time() - _VOICE_CACHE["at"] < 6 * 3600: return _VOICE_CACHE["voices"]
+    if not voice_enabled(): return []
+    try:
+        if voice_engine() == "piper":
+            r = requests.get(vyra_piper.VOICES_JSON_URL, timeout=30); r.raise_for_status()
+            cat = vyra_piper.curate(r.json())
+        else:
+            r = requests.get("https://texttospeech.googleapis.com/v1/voices", headers={"X-Goog-Api-Key": GOOGLE_TTS_API_KEY}, timeout=15)
+            r.raise_for_status()
+            cat = voicepol.curate(r.json().get("voices", []))
+        if cat: _VOICE_CACHE.update(at=time.time(), voices=cat)
+    except Exception as e:
+        log.warning("voice list failed: %s", type(e).__name__)
+        _VOICE_CACHE["at"] = time.time() - 6 * 3600 + 120   # try again in 2 minutes
+    return _VOICE_CACHE["voices"]
+
+
+def voice_state(uid):
+    """What this person can do right now: plan, characters left, voice allowance."""
+    me = q_one("SELECT voice_plan, voice_plan_expires_at, voice_chars, voice_free_month, voice_free_left FROM evil_users WHERE id=%s", (uid,)) or {}
+    plan = voicepol.effective_plan(me.get("voice_plan"), me.get("voice_plan_expires_at"))
+    free = voicepol.free_left(me.get("voice_free_month"), me.get("voice_free_left"))
+    paid = int(me.get("voice_chars") or 0)
+    return {"plan": plan, "free": free, "paid": paid, "expires": me.get("voice_plan_expires_at") if plan["key"] != "free" else None}
+
+
+def _voice_take(uid, n):
+    """Takes n characters (free allowance first, then bought characters) in ONE statement, so two quick clicks can't spend the same ones."""
+    m, f = voicepol.month_key(), voicepol.FREE_MONTHLY_CHARS
+    free_eff = "(CASE WHEN voice_free_month = %(m)s THEN voice_free_left ELSE %(f)s END)"
+    return q_one(f"UPDATE evil_users SET voice_free_month=%(m)s, voice_free_left=GREATEST({free_eff} - %(n)s, 0), "
+                 f"voice_chars = voice_chars - GREATEST(%(n)s - {free_eff}, 0) WHERE id=%(id)s AND {free_eff} + voice_chars >= %(n)s RETURNING id",
+                 {"m": m, "f": f, "n": int(n), "id": uid})
+
+
+def _voice_give_back(uid, n):
+    q_run("UPDATE evil_users SET voice_chars = voice_chars + %s WHERE id=%s", (int(n), uid))
+
+
+def _voice_plans_public():
+    out = []
+    for p in voicepol.PLANS:
+        d = voicepol.plan_public(p); d["priceNgn"] = _voice_price(p["price_ngn"]); out.append(d)
+    return out
+
+
+@app.get("/api/voice/overview")
+@login_required
+def voice_overview():
+    u = request.user; st = voice_state(u["id"])
+    bank = q_one("SELECT account_name, account_number, bank_name FROM evil_payment_settings WHERE id=1")
+    orders = q_all("SELECT id,kind,plan,amount_ngn,chars,status,created_at FROM evil_voice_orders WHERE user_id=%s ORDER BY id DESC LIMIT 5", (u["id"],))
+    return jsonify({"enabled": voice_enabled(), "engine": voice_engine(), "plan": voicepol.plan_public(st["plan"]), "planExpiresAt": iso(st["expires"]) if st["expires"] else None,
+                    "freeLeft": st["free"], "boughtChars": st["paid"], "totalChars": st["free"] + st["paid"], "maxText": voice_max_text(),
+                    "plans": _voice_plans_public(), "pack": {"chars": voicepol.PACK["chars"], "priceNgn": _voice_price(voicepol.PACK["price_ngn"])},
+                    "bank": dict(bank) if bank else None, "isAdmin": bool(u["is_admin"]),
+                    "orders": [{"id": o["id"], "kind": o["kind"], "plan": o["plan"], "amountNgn": o["amount_ngn"], "status": o["status"], "createdAt": iso(o["created_at"])} for o in orders]})
+
+
+@app.get("/api/voice/voices")
+@login_required
+def voice_list():
+    st = voice_state(request.user["id"]); cat = voice_catalog()
+    mine = voicepol.voices_for(cat, st["plan"]); n_mine = len(mine)
+    return jsonify({"voices": [{**v, "locked": False} for v in mine] + [{**v, "locked": True} for v in cat[n_mine:]], "allowed": n_mine, "total": len(cat)})
+
+
+@app.post("/api/voice/generate")
+@login_required
+@limited("voice", 20, 60, per="user")
+def voice_generate():
+    u = request.user; d = body()
+    if not voice_enabled(): return err("Voice Studio isn't switched on yet.", 503)
+    text = str(d.get("text") or "").strip(); bad = voicepol.text_problem(text)
+    if not bad and len(text) > voice_max_text(): bad = f"That is too long for one clip. Keep it under {voice_max_text():,} characters."
+    if bad: return err(bad)
+    st = voice_state(u["id"]); cat = voice_catalog(); vid = str(d.get("voice") or "")
+    if not voicepol.can_use_voice(cat, st["plan"], vid): return err("That voice isn't included in your plan. Pick one without a lock, or upgrade.", 403, code="voice_locked")
+    try: speed = min(2.0, max(0.5, float(d.get("speed", 1.0))))
+    except (TypeError, ValueError): speed = 1.0
+    try: pitch = min(10.0, max(-10.0, float(d.get("pitch", 0))))
+    except (TypeError, ValueError): pitch = 0.0
+    n = len(text)
+    if not _voice_take(u["id"], n): return err(f"You need {n:,} characters for this clip. Buy characters or a plan to continue.", 402, code="voice_credit", need=n, have=st["free"] + st["paid"])
+    lang = next((v["lang"] for v in cat if v["id"] == vid), "en-US")
+    mime, ext = ("audio/wav", "wav") if voice_engine() == "piper" else ("audio/mpeg", "mp3")
+    try:
+        if voice_engine() == "piper":
+            audio = vyra_piper.synthesize(vid, text, speed, requests.get)
+            if not audio: raise RuntimeError("empty audio")
+            return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "Content-Disposition": f'inline; filename="voice.{ext}"'})
+        r = requests.post("https://texttospeech.googleapis.com/v1/text:synthesize", headers={"X-Goog-Api-Key": GOOGLE_TTS_API_KEY},
+                          json={"input": {"text": text}, "voice": {"languageCode": lang, "name": vid},
+                                "audioConfig": {"audioEncoding": "MP3", "speakingRate": speed, "pitch": pitch}}, timeout=45)
+        if r.status_code != 200: raise RuntimeError(f"provider {r.status_code}")
+        audio = base64.b64decode(r.json().get("audioContent") or "")
+        if not audio: raise RuntimeError("empty audio")
+    except Exception as e:
+        _voice_give_back(u["id"], n); log.warning("voice generate failed: %s", type(e).__name__)
+        return err("The voice engine didn't answer. Your characters were returned. Please try again.", 502)
+    return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "Content-Disposition": f'inline; filename="voice.{ext}"'})
+
+
+@app.post("/api/voice/orders")
+@login_required
+@limited("voiceorder", 10, 3600, per="user", closed=True)
+def voice_order():
+    u = request.user; d = body(); kind = str(d.get("kind") or "")
+    if kind == "plan":
+        p = voicepol.PLAN_BY_KEY.get(str(d.get("plan") or ""))
+        if not p or p["key"] == "free": return err("Pick a plan.")
+        amount, chars, plan = _voice_price(p["price_ngn"]), p["chars"], p["key"]
+    elif kind == "pack":
+        amount, chars, plan = _voice_price(voicepol.PACK["price_ngn"]), voicepol.PACK["chars"], None
+    else: return err("Pick a plan or a top-up pack.")
+    if (q_one("SELECT COUNT(*) AS n FROM evil_voice_orders WHERE user_id=%s AND status='pending'", (u["id"],)) or {}).get("n", 0) >= 3:
+        return err("You already have 3 payments waiting for approval.")
+    q_run("INSERT INTO evil_voice_orders(user_id,kind,plan,amount_ngn,chars,note) VALUES (%s,%s,%s,%s,%s,%s)", (u["id"], kind, plan, amount, chars, str(d.get("note") or "")[:200]))
+    return jsonify({"ok": True, "amountNgn": amount})
+
+
+@app.get("/api/admin/voice/orders")
+@admin_required
+def admin_voice_orders():
+    rows = q_all("SELECT o.id,o.kind,o.plan,o.amount_ngn,o.chars,o.note,u.username FROM evil_voice_orders o JOIN evil_users u ON u.id=o.user_id WHERE o.status='pending' ORDER BY o.id", ())
+    return jsonify({"orders": [{"id": r["id"], "username": r["username"], "kind": r["kind"], "plan": r["plan"], "amountNgn": r["amount_ngn"], "chars": r["chars"], "note": r["note"] or ""} for r in rows]})
+
+
+@app.post("/api/admin/voice/orders/<int:oid>/<action>")
+@admin_required
+def admin_voice_order_action(oid, action):
+    if action not in ("approve", "reject"): return err("Unknown action.", 404)
+    t = q_one("UPDATE evil_voice_orders SET status=%s, reviewed_at=NOW() WHERE id=%s AND status='pending' RETURNING user_id,kind,plan,chars,amount_ngn",
+              ("approved" if action == "approve" else "rejected", oid))
+    if not t: return err("Order not found or already handled.", 409)
+    if action == "approve":
+        if t["kind"] == "plan":
+            cur = voice_state(t["user_id"])["plan"]
+            if voicepol.plan_rank(cur["key"]) > voicepol.plan_rank(t["plan"]):   # already on a higher plan: add the characters only
+                q_run("UPDATE evil_users SET voice_chars = voice_chars + %s WHERE id=%s", (t["chars"], t["user_id"]))
+            else:
+                q_run("UPDATE evil_users SET voice_plan=%s, voice_chars = voice_chars + %s, voice_plan_expires_at = "
+                      "(CASE WHEN voice_plan=%s AND voice_plan_expires_at > NOW() THEN voice_plan_expires_at ELSE NOW() END) + (%s || ' days')::interval WHERE id=%s",
+                      (t["plan"], t["chars"], t["plan"], voicepol.PLAN_DAYS, t["user_id"]))
+        else:
+            q_run("UPDATE evil_users SET voice_chars = voice_chars + %s WHERE id=%s", (t["chars"], t["user_id"]))
+    audit(request.user["username"], f"voice_order_{action}", f"order {oid} user {t['user_id']} {t['kind']} {t['plan'] or ''} NGN {t['amount_ngn']}")
     return jsonify({"ok": True})
 
 
