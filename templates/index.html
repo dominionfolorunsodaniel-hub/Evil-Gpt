@@ -317,16 +317,20 @@
         <div id="voice-off" class="api-trial warn hidden" role="status">Voice Studio is not switched on yet. Please check back soon.</div>
         <div class="card api-card" style="max-width:760px">
           <div class="stat-row" id="voice-stats"></div>
-          <label class="field">Voice <span class="muted tiny">(pick one and it will say "this is my voice")</span><span style="display:flex;gap:8px"><select id="voice-pick" class="input" style="flex:1"></select><button type="button" class="btn" id="voice-preview">&#9654; Hear it</button></span></label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:6px"><input id="voice-search" class="input" type="search" placeholder="Search voices" style="flex:2;min-width:140px"><select id="voice-lang" class="input" style="flex:1;min-width:110px"><option value="">All languages</option></select><label class="tiny muted" style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="voice-favonly"> Favorites</label></div>
+          <label class="field">Voice <span class="muted tiny">(pick one and it will say "this is my voice")</span><span style="display:flex;gap:8px"><select id="voice-pick" class="input" style="flex:1"></select><button type="button" class="btn" id="voice-preview">&#9654; Hear it</button><button type="button" class="btn" id="voice-fav" aria-label="Add to favorites" title="Favorite">&#9734;</button></span></label>
+          <div class="tiny muted" style="margin:0 0 6px">Quick scripts: <button type="button" class="chip" data-tpl="ad">Advert</button> <button type="button" class="chip" data-tpl="church">Announcement</button> <button type="button" class="chip" data-tpl="yt">YouTube intro</button> <button type="button" class="chip" data-tpl="school">School notice</button> <button type="button" class="chip" data-tpl="greet">Voicemail</button></div>
           <label class="field">Text<textarea id="voice-text" class="input" rows="6" placeholder="Type what you want the voice to say..."></textarea></label>
           <div class="muted tiny" id="voice-count" style="text-align:right"></div>
           <div style="display:flex;gap:16px;flex-wrap:wrap">
             <label class="field" style="flex:1;min-width:150px">Speed <span class="muted tiny" id="voice-speed-v">1.0x</span><input id="voice-speed" type="range" min="0.5" max="2" step="0.05" value="1"></label>
             <label class="field" style="flex:1;min-width:150px">Pitch <span class="muted tiny" id="voice-pitch-v">0</span><input id="voice-pitch" type="range" min="-10" max="10" step="1" value="0"></label>
+            <label class="field" id="voice-pause-box" style="flex:1;min-width:150px">Pause between sentences <span class="muted tiny" id="voice-pause-v">0.3s</span><input id="voice-pause" type="range" min="0" max="1.5" step="0.1" value="0.3"></label>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" class="btn primary" id="voice-go">Generate voice</button><span class="muted tiny" id="voice-msg"></span></div>
           <div id="voice-result" class="hidden" style="margin-top:14px"><audio id="voice-audio" controls style="width:100%"></audio><a id="voice-dl" class="btn" download="vyra-voice.mp3" style="margin-top:8px;display:inline-block">Download audio</a></div>
         </div>
+        <div class="card api-card" style="max-width:760px"><h3>Your recent clips</h3><p class="muted tiny">Saved on this device only (last 8). Clear your browser data and they are gone, so download the ones you want to keep.</p><div id="voice-recent" class="tiny muted">Nothing yet.</div></div>
         <div class="card api-card" style="max-width:760px"><h3>Plans</h3><p class="muted tiny" id="voice-plan-note"></p>
           <div class="tbl-wrap"><table class="api-tbl"><thead><tr><th>Plan</th><th>Per month</th><th>Characters</th><th>Voices</th><th>Custom voices</th><th></th></tr></thead><tbody id="voice-plans"></tbody></table></div>
           <p class="muted tiny" id="voice-bank" style="margin-top:10px"></p>
