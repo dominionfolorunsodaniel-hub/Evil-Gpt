@@ -290,3 +290,15 @@ def test_queue_route_and_overview_fields(client, monkeypatch):
     r = c.get("/api/voice/queue?job=abc12345", headers=H).get_json(); assert r["position"] is None and r["waiting"] == 0
     assert vyra.voice_formats() in (["wav"], ["wav", "mp3", "whatsapp"])
     assert dict(vyra.SITE_DICTIONARY)["Vyra"] == "Veera"
+
+
+# ---- batch 45 part 2: answer quality ----
+def test_quality_prompt_has_date_and_rules_and_personas_are_sharper():
+    import datetime as _d
+    q = vyra.quality_prompt(_d.datetime(2026, 12, 2, 9, 0))
+    assert "Wednesday, 02 December 2026" in q and "double-check" in q and "never invent facts" in q
+    live = vyra.quality_prompt()
+    assert "no live internet" in live and "Today's date is" in live   # the real clock path works too
+    assert len(vyra.QUALITY_PROMPT) < 2200   # stays small: it is sent with every message on a free AI plan
+    assert all(k in vyra.PERSONAS for k in ("assistant", "tutor", "code_reviewer", "writer", "business"))
+    assert "security" in vyra.PERSONAS["code_reviewer"]["instructions"]
