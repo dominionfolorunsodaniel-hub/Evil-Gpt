@@ -90,3 +90,12 @@ Safer and more reliable
 Not done yet (needs the page changes or a database change; planned next): the new controls on the page, text highlighting, drafts, history search, bulk zip, shareable links, subtitles download button, usage page, renewal reminders, promo codes, referral reward, admin voice dashboard, health check page, first-time tour, more ready-made scripts, background music.
 Tests: tests/test_batch45.py (26 new). Whole suite: 159 passed.
 Could NOT be tested here: real Piper voices, real MP3 encoding (lameenc), how the voices actually sound, memory on the real Render server, and the "Recommended" and category lists were not listened to.
+
+
+BATCH 45, PART 2: smarter answers (all 5 built-in modes)
+- Every chat message now carries a short "answer quality" rulebook: answer the real question first, double-check maths/code/dates, never invent facts or links, say when information may be out of date (the AI has no live internet unless web results are shown), ask one short question only when needed, format for easy reading, give complete working code, helpful general health/legal/money info, and reply in the language the person writes in.
+- Today's date (Lagos time) is now given to the AI on every message so it stops guessing the year.
+- Assistant, Tutor, Code reviewer and Writer modes got sharper instructions.
+- Where: app.py (QUALITY_PROMPT, quality_prompt(), PERSONAS). Test added in tests/test_batch45.py. Suite: 160 passed.
+- Honest limits: this makes the SAME models answer better and more carefully. It cannot make them know everything or match every other AI; answer quality is mainly set by the Groq models you choose (GROQ_MODEL, GROQ_BALANCED_MODEL, GROQ_FAST_MODEL). Not tested against real Groq answers here.
+- NOT done: the full-site look and feel upgrade (I could not view the pages here, so I did not change the design blind), and the full-site security/bug audit beyond the existing tests.
