@@ -3,7 +3,7 @@ services:
     name: evil-gpt
     env: python
     healthCheckPath: /healthz
-    buildCommand: pip install -r requirements.txt && (pip install -r requirements-voice.txt && python prefetch_voices.py || echo "Voice engine not installed")
+    buildCommand: pip install -r requirements.txt && (pip install -r requirements-voice.txt && python prefetch_voices.py || echo "Voice engine not installed") && (pip install lameenc || echo "MP3 add-on not installed, WAV only")
     startCommand: gunicorn --workers 1 --threads 8 --timeout 120 app:app
     envVars:
       - key: DATABASE_URL

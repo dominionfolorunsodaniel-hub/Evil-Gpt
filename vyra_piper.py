@@ -10,6 +10,8 @@ import threading
 import time
 import wave
 
+import vyra_voicetools as vt
+
 HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
 VOICES_JSON_URL = HF_BASE + "voices.json"
 VOICE_DIR = os.environ.get("VOICE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "voices")   # inside the project, so voices fetched at build time survive restarts
@@ -60,7 +62,10 @@ def curate(voices_json, limit=150):
         else:
             for s in range(min(speakers, SPEAKERS_PER_MODEL)):
                 out.append({"id": f"piper:{name}#{s}", "lang": lang.replace("_", "-"), "gender": "Neutral", "quality": _QUALITY_RANK.get(quality, 4), "label": f"{base.title()} {s + 1} ({quality})"})
-    return _spread(out, limit)
+    out = [vt.decorate(v) for v in out]
+    top = vt.recommended_first([v for v in out if v["recommended"]])   # the hand-picked voices always make the list, best first
+    rest = [v for v in out if not v["recommended"]]
+    return top[:limit] + _spread(rest, max(0, limit - len(top)))
 
 
 def _spread(voices, limit):
@@ -86,9 +91,15 @@ def _rel(name):
     return f"{lang.split('_')[0]}/{lang}/{voice}/{quality}/{name}"
 
 
-def _download(url, dest, http_get):
-    r = http_get(url, timeout=120)
-    if r.status_code != 200 or not r.content: raise RuntimeError("voice download failed")
+def _download(url, dest, http_get, retries=1, delay=0.8):
+    """Fetches one voice file. Tries again once after a short wait, because the public library sometimes answers slowly the first time."""
+    r = None
+    for attempt in range(retries + 1):
+        try: r = http_get(url, timeout=120)
+        except Exception: r = None
+        if r is not None and r.status_code == 200 and r.content: break
+        if attempt < retries: time.sleep(delay)
+    if r is None or r.status_code != 200 or not r.content: raise RuntimeError("voice download failed")
     tmp = dest + ".part"
     with open(tmp, "wb") as f: f.write(r.content)
     os.replace(tmp, dest)
@@ -187,8 +198,17 @@ def synthesize_long(voice_id, text, speed, pause, http_get, loader=None, budget=
     return out.getvalue()
 
 
-def synthesize(voice_id, text, speed, http_get, loader=None):
-    """Returns WAV bytes. `loader` exists so tests can run without the real piper package."""
+def style_settings(style):
+    """Voice style 0 (steady) .. 1 (expressive) -> Piper's own noise settings. None (or about the middle) means: leave the voice exactly as its maker set it."""
+    try: st = float(style)
+    except (TypeError, ValueError): return {}
+    st = min(1.0, max(0.0, st))
+    if abs(st - 0.5) < 0.03: return {}
+    return {"noise_scale": round(0.30 + 0.60 * st, 3), "noise_w_scale": round(0.45 + 0.55 * st, 3)}
+
+
+def synthesize(voice_id, text, speed, http_get, loader=None, style=None):
+    """Returns WAV bytes. `loader` exists so tests can run without the real piper package. `style` is the steady/expressive setting."""
     parsed = parse_id(voice_id)
     if not parsed: raise ValueError("bad voice id")
     name, speaker = parsed
@@ -206,9 +226,36 @@ def synthesize(voice_id, text, speed, http_get, loader=None):
         length_scale = 1.0 / min(2.0, max(0.5, float(speed)))
         try:
             from piper import SynthesisConfig
-            cfg = SynthesisConfig(length_scale=length_scale, speaker_id=speaker)
+            try: cfg = SynthesisConfig(length_scale=length_scale, speaker_id=speaker, **style_settings(style))
+            except TypeError: cfg = SynthesisConfig(length_scale=length_scale, speaker_id=speaker)   # an older Piper without these settings: ignore the style slider
         except Exception:
             cfg = None
         with wave.open(buf, "wb") as wf:
             voice.synthesize_wav(text, wf, syn_config=cfg) if cfg is not None else voice.synthesize_wav(text, wf)
         return buf.getvalue()
+
+
+# ---- batch 45: the full clip builder (numbers, pauses, speakers, trimmed and evenly loud) -----------------------------------------
+def render_plan(plan, http_get, loader=None, budget=TIME_BUDGET_SECONDS):
+    """Plan (see vyra_voicetools.Plan) -> (samples, sample rate, timeline). One voice is in memory at a time; sentences are grouped by voice."""
+    def synth(voice, text, speed, style): return synthesize(voice, text, speed, http_get, loader, style=style)
+    return vt.render(plan, synth, budget=budget)
+
+
+def voices_on_disk():
+    """Names of voices already downloaded (both files present)."""
+    out = []
+    try:
+        for name in sorted(os.listdir(VOICE_DIR)):
+            d = os.path.join(VOICE_DIR, name)
+            if os.path.isfile(os.path.join(d, name + ".onnx")) and os.path.isfile(os.path.join(d, name + ".onnx.json")): out.append(name)
+    except OSError: pass
+    return out
+
+
+def piper_version():
+    try:
+        from importlib.metadata import version
+        return version("piper-tts")
+    except Exception:
+        return None

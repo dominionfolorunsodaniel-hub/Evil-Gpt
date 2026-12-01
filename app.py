@@ -26,6 +26,7 @@ from openai import OpenAI
 import vyra_api_policy as apipol
 import vyra_voice as voicepol
 import vyra_piper
+import vyra_voicetools as vt
 from vyra_memory import rank_memories
 
 BRAND = "Vyra AI"
@@ -1862,6 +1863,24 @@ def voice_max_text():
 
 VOICE_PRICE_MULTIPLIER = _env_float("VOICE_PRICE_MULTIPLIER", 1.0, 0.1, 20)   # 1.0 = the prices in vyra_voice.py; 1.5 = 50% dearer
 _VOICE_CACHE = {"at": 0.0, "voices": []}
+VOICE_BLOCK_WORDS = [w.strip() for w in os.environ.get("VOICE_BLOCK_WORDS", "").split(",") if w.strip()]   # extra words the owner wants refused (comma separated, set in Render)
+VOICE_QUEUE_WAIT = _env_float("VOICE_QUEUE_WAIT", 25.0, 1, 60)           # most seconds a person waits in line before we ask them to retry
+_VOICE_GATE = vt.JobGate(slots=1, max_waiting=3)                           # 1 clip at a time, 3 waiting: the site only has 8 web threads, so a long line must never use them all
+
+
+def _site_dictionary():
+    """Pronunciation fixes for the whole site: Vyra -> Veera built in, plus anything in the VOICE_DICTIONARY setting, e.g. {"Tunde": "Toon-day"}."""
+    try: extra = json.loads(os.environ.get("VOICE_DICTIONARY", "") or "{}")
+    except ValueError: extra = {}
+    return vt.merged_dictionary(vt.clean_dictionary(extra), list(vt.DEFAULT_DICTIONARY.items()))
+
+
+SITE_DICTIONARY = _site_dictionary()
+
+
+def voice_formats():
+    """Audio formats this server can really make. WAV always; MP3 only when the optional free `lameenc` add-on is installed."""
+    return ["wav", "mp3", "whatsapp"] if voice_engine() == "piper" and vt.mp3_available() else (["mp3"] if voice_engine() == "google" else ["wav"])
 
 
 def _voice_price(ngn): return int(round(int(ngn) * VOICE_PRICE_MULTIPLIER / 100.0)) * 100 if ngn else 0
@@ -1938,6 +1957,8 @@ def voice_overview():
     orders = q_all("SELECT id,kind,plan,amount_ngn,chars,status,created_at FROM evil_voice_orders WHERE user_id=%s ORDER BY id DESC LIMIT 5", (u["id"],))
     return jsonify({"enabled": voice_enabled(), "engine": voice_engine(), "plan": _voice_plan_view(st["plan"]), "planExpiresAt": iso(st["expires"]) if st["expires"] else None,
                     "freeLeft": st["free"], "boughtChars": st["paid"], "totalChars": st["free"] + st["paid"], "maxText": voice_max_text(),
+                    "formats": voice_formats(), "categories": [{"key": k, "label": l} for k, l in vt.CATEGORY_LABELS], "siteDictionary": [{"from": a, "to": b} for a, b in SITE_DICTIONARY],
+                    "maxSpeakers": vt.MAX_SPEAKERS,
                     "plans": _voice_plans_public(), "pack": {"chars": _scaled(voicepol.PACK["chars"]), "priceNgn": _voice_price(voicepol.PACK["price_ngn"])},
                     "bank": dict(bank) if bank else None, "isAdmin": bool(u["is_admin"]),
                     "orders": [{"id": o["id"], "kind": o["kind"], "plan": o["plan"], "amountNgn": o["amount_ngn"], "status": o["status"], "createdAt": iso(o["created_at"])} for o in orders]})
@@ -1982,6 +2003,48 @@ def voice_preview():
     return Response(audio, mimetype=mime)
 
 
+def _voice_options(d):
+    """Reads the optional settings from the browser and keeps every number inside a safe range."""
+    def num(key, default, lo, hi):
+        try: return min(hi, max(lo, float(d.get(key, default))))
+        except (TypeError, ValueError): return default
+    style = d.get("style")
+    try: style = None if style is None else min(1.0, max(0.0, float(style)))
+    except (TypeError, ValueError): style = None
+    fmt = str(d.get("format") or "").lower()
+    return {"speed": num("speed", 1.0, 0.5, 2.0), "pause": num("pause", 0.3, 0.0, 1.5), "comma": num("comma", 0.0, 0.0, 0.8), "style": style,
+            "loudness": d.get("loudness", True) is not False, "trim": d.get("trim", True) is not False, "format": fmt if fmt in ("wav", "mp3", "whatsapp") else ""}
+
+
+def _voice_job_key(uid, raw):
+    job = str(raw or "")
+    return f"{uid}:{job}" if re.fullmatch(r"[A-Za-z0-9_-]{6,40}", job) else f"{uid}:{uuid.uuid4().hex}"
+
+
+@app.post("/api/voice/check")
+@login_required
+@limited("voicecheck", 120, 60, per="user")
+def voice_check():
+    """Cheap pre-flight while the person types: what it will cost, about how long it will be, which speakers were found, and any warning. Nothing is spent."""
+    u = request.user; d = body(); text = str(d.get("text") or "")[:8000]; multi = bool(d.get("multi")) and voice_engine() == "piper"
+    o = _voice_options(d); vid = str(d.get("voice") or "")
+    lang = next((v["lang"] for v in voice_catalog() if v["id"] == vid), "")
+    spoken = vt.spoken_text(text, multi)
+    blocked = False if u.get("is_admin") else bool(vt.abuse_reason(spoken, VOICE_BLOCK_WORDS))
+    return jsonify({"chars": len(spoken) if voice_engine() == "piper" else len(text.strip()), "seconds": vt.estimate_seconds(text, o["speed"], o["pause"], o["comma"], multi),
+                    "speakers": vt.find_speakers(text)[:12] if multi else [], "tip": vt.language_tip(spoken, lang), "blocked": blocked, "blockedMessage": vt.BLOCK_MESSAGE if blocked else "",
+                    "tooLong": len(text.strip()) > voice_max_text()})
+
+
+@app.get("/api/voice/queue")
+@login_required
+@limited("voicequeue", 90, 60, per="user")
+def voice_queue():
+    """Where a person's clip stands in line (0 = being made now)."""
+    key = _voice_job_key(request.user["id"], request.args.get("job")); s = _VOICE_GATE.stats()
+    return jsonify({"position": _VOICE_GATE.position(key), "etaSeconds": _VOICE_GATE.eta_seconds(key), "waiting": s["waiting"], "running": s["running"]})
+
+
 @app.post("/api/voice/generate")
 @login_required
 @limited("voice", 20, 60, per="user")
@@ -1993,31 +2056,70 @@ def voice_generate():
     if bad: return err(bad)
     st = voice_state(u["id"]); cat = voice_catalog(); vid = str(d.get("voice") or "")
     if not voicepol.can_use_voice(cat, st["plan"], vid): return err("That voice isn't included in your plan. Pick one without a lock, or upgrade.", 403, code="voice_locked")
-    try: speed = min(2.0, max(0.5, float(d.get("speed", 1.0))))
-    except (TypeError, ValueError): speed = 1.0
+    piper = voice_engine() == "piper"; multi = bool(d.get("multi")) and piper; o = _voice_options(d)
+    cast = {}
+    if multi:
+        raw_cast = d.get("cast") if isinstance(d.get("cast"), dict) else {}
+        for name, v_id in list(raw_cast.items())[:12]:
+            if not isinstance(v_id, str) or not v_id: continue
+            if not voicepol.can_use_voice(cat, st["plan"], v_id): return err("One of the speakers uses a voice that isn't included in your plan. Pick one without a lock, or upgrade.", 403, code="voice_locked")
+            cast[str(name)[:24]] = v_id
+    spoken = vt.spoken_text(text, multi) if piper else text
+    if not u.get("is_admin"):
+        why = vt.abuse_reason(spoken, VOICE_BLOCK_WORDS)
+        if why:
+            try: audit(u["username"], "voice_blocked", f"reason {why}")
+            except Exception: pass
+            return err(vt.BLOCK_MESSAGE, 422, code="voice_blocked")
     try: pitch = min(10.0, max(-10.0, float(d.get("pitch", 0))))
     except (TypeError, ValueError): pitch = 0.0
-    n = len(text)
-    if not _voice_take(u["id"], n): return err(f"You need {n:,} characters for this clip. Buy characters or a plan to continue.", 402, code="voice_credit", need=n, have=st["free"] + st["paid"])
-    lang = next((v["lang"] for v in cat if v["id"] == vid), "en-US")
-    mime, ext = ("audio/wav", "wav") if voice_engine() == "piper" else ("audio/mpeg", "mp3")
+    steps = None
+    if piper:
+        try: steps = vt.parse_script(text, vid, cast, multi)
+        except ValueError as e: return err(str(e))
+    n = len(spoken)
+    if n < 1: return err("Type something to say.")
+    job, waited = _voice_job_key(u["id"], d.get("job")), 0.0
+    if piper:
+        t0 = time.monotonic()
+        if not _VOICE_GATE.acquire(job, wait=VOICE_QUEUE_WAIT):
+            return err("Lots of people are making voices right now. Please wait a few seconds and try again. Your characters were not used.", 503, code="voice_busy", retryAfter=8)
+        waited = time.monotonic() - t0
     try:
-        if voice_engine() == "piper":
-            try: pause = min(1.5, max(0.0, float(d.get("pause", 0.3))))
-            except (TypeError, ValueError): pause = 0.3
-            audio = vyra_piper.synthesize_long(vid, text, speed, pause, requests.get)
+        if not _voice_take(u["id"], n): return err(f"You need {n:,} characters for this clip. Buy characters or a plan to continue.", 402, code="voice_credit", need=n, have=st["free"] + st["paid"])
+        lang = next((v["lang"] for v in cat if v["id"] == vid), "en-US")
+        mime, ext, fmt = ("audio/wav", "wav", "wav") if piper else ("audio/mpeg", "mp3", "mp3")
+        try:
+            if piper:
+                pairs = vt.merged_dictionary(SITE_DICTIONARY, vt.clean_dictionary(d.get("dictionary")))
+                plan = vt.Plan(text, steps, pairs, speed=o["speed"], pause=o["pause"], comma_pause=o["comma"], style=o["style"], loudness=o["loudness"], trim=o["trim"])
+                samples, rate, timeline = vyra_piper.render_plan(plan, requests.get, budget=max(20.0, min(vt.TIME_BUDGET, 105.0 - waited - 5.0)))
+                audio, secs = None, round(len(samples) / float(rate), 1)
+                if o["format"] in ("mp3", "whatsapp") and "mp3" in voice_formats():
+                    try: audio, mime, ext, fmt = vt.encode_mp3(samples, rate, o["format"]), "audio/mpeg", "mp3", o["format"]
+                    except Exception as e: log.warning("mp3 encode failed: %s", type(e).__name__)   # fall back to WAV below
+                if audio is None: audio = vt.pcm_to_wav(samples, rate)
+                if not audio: raise RuntimeError("empty audio")
+                head = {"X-Voice-Chars": str(n), "X-Voice-Seconds": str(secs), "X-Voice-Format": fmt, "Content-Disposition": f'inline; filename="voice.{ext}"'}
+                tl = vt.timeline_header(timeline)
+                if tl: head["X-Voice-Timeline"] = tl
+                return Response(audio, mimetype=mime, headers=head)
+            r = requests.post("https://texttospeech.googleapis.com/v1/text:synthesize", headers={"X-Goog-Api-Key": GOOGLE_TTS_API_KEY},
+                              json={"input": {"text": text}, "voice": {"languageCode": lang, "name": vid},
+                                    "audioConfig": {"audioEncoding": "MP3", "speakingRate": o["speed"], "pitch": pitch}}, timeout=45)
+            if r.status_code != 200: raise RuntimeError(f"provider {r.status_code}")
+            audio = base64.b64decode(r.json().get("audioContent") or "")
             if not audio: raise RuntimeError("empty audio")
-            return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "Content-Disposition": f'inline; filename="voice.{ext}"'})
-        r = requests.post("https://texttospeech.googleapis.com/v1/text:synthesize", headers={"X-Goog-Api-Key": GOOGLE_TTS_API_KEY},
-                          json={"input": {"text": text}, "voice": {"languageCode": lang, "name": vid},
-                                "audioConfig": {"audioEncoding": "MP3", "speakingRate": speed, "pitch": pitch}}, timeout=45)
-        if r.status_code != 200: raise RuntimeError(f"provider {r.status_code}")
-        audio = base64.b64decode(r.json().get("audioContent") or "")
-        if not audio: raise RuntimeError("empty audio")
-    except Exception as e:
-        _voice_give_back(u["id"], n); log.warning("voice generate failed: %s", type(e).__name__)
-        return err("The voice engine didn't answer. Your characters were returned. Please try again.", 502)
-    return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "Content-Disposition": f'inline; filename="voice.{ext}"'})
+        except TimeoutError:
+            _voice_give_back(u["id"], n); log.warning("voice generate timed out")
+            return err("That text took too long to turn into a voice. Try a shorter piece, or split it in two. Your characters were returned.", 504, code="voice_timeout")
+        except Exception as e:
+            _voice_give_back(u["id"], n); log.warning("voice generate failed: %s", type(e).__name__)
+            if "download" in str(e): return err("We couldn't fetch that voice just now. Try another voice, or try again in a minute. Your characters were returned.", 502, code="voice_download")
+            return err("The voice engine didn't answer. Your characters were returned. Please try again.", 502)
+        return Response(audio, mimetype=mime, headers={"X-Voice-Chars": str(n), "X-Voice-Format": fmt, "Content-Disposition": f'inline; filename="voice.{ext}"'})
+    finally:
+        if piper: _VOICE_GATE.release(job)
 
 
 def _email_admins_async(subject, text):
