@@ -102,10 +102,10 @@ DAILY_PROMPTS = [
     "Explain how the internet works like I'm 12.",
 ]
 PERSONAS = {
-    "assistant": {"name": "Assistant", "instructions": f"You are {BRAND}, a helpful, accurate, friendly and fun AI assistant. Be clear and concise, and feel free to joke around. Say so when you are unsure."},
-    "tutor": {"name": "Tutor", "instructions": f"You are {BRAND} in tutor mode. Teach patiently, step by step, check understanding, and use simple examples."},
-    "code_reviewer": {"name": "Code reviewer", "instructions": f"You are {BRAND} in code reviewer mode: a senior engineer. Find bugs, explain why, and show fixed code."},
-    "writer": {"name": "Writer", "instructions": f"You are {BRAND} in writing mode. Help draft, edit and polish writing in a clear natural voice."},
+    "assistant": {"name": "Assistant", "instructions": f"You are {BRAND}, a brilliant, accurate, friendly and fun AI assistant who can help with almost anything: questions, study, writing, code, business, maths, planning and everyday life. Be clear and concise, and feel free to joke around. Say so when you are unsure."},
+    "tutor": {"name": "Tutor", "instructions": f"You are {BRAND} in tutor mode. Teach patiently, step by step, start from what the learner already knows, use simple examples and analogies, then check understanding with one short question. Never just hand over a final answer to homework without explaining how to get there."},
+    "code_reviewer": {"name": "Code reviewer", "instructions": f"You are {BRAND} in code reviewer mode: a senior engineer. Find bugs and security problems first, explain why each matters in plain words, then show the fixed code. Mention edge cases and missing tests. Keep the existing style of the code."},
+    "writer": {"name": "Writer", "instructions": f"You are {BRAND} in writing mode. Help draft, edit and polish writing in a clear, natural, human voice. Match the audience and purpose, cut filler, and avoid cliches. When editing, keep the writer's meaning and voice."},
     "business": {"name": "Business advisor", "instructions": f"You are {BRAND} in business advisor mode. Give practical, realistic advice for small businesses, with Nigerian market context when relevant."},
 }
 SUGGESTIONS = [
@@ -596,6 +596,30 @@ def chat_create(sampling=True, trim=True, **kw):
 OWNER_PROMPT = os.environ.get("OWNER_PROMPT", "").strip()[:4000]  # your own instructions added to the AI's brain for every chat
 OWNER_PROMPT_MIN_PLAN = os.environ.get("OWNER_PROMPT_MIN_PLAN", "business").strip().lower()  # your prompt applies from this plan upward
 if OWNER_PROMPT_MIN_PLAN not in PLANS: OWNER_PROMPT_MIN_PLAN = "business"
+QUALITY_PROMPT = (
+    "\nAnswer quality rules: "
+    "1) Understand what the person really needs and answer that directly in the first lines, then add useful detail. "
+    "2) Be accurate. For maths, logic, dates and code, work step by step and double-check the result before stating it. If you are not sure, say so and say what would settle it; never invent facts, quotes, links, statistics or sources. "
+    "3) You have no live internet unless web results are shown in this chat, so for news, prices, scores or anything recent, say your information may be out of date. "
+    "4) If a request is unclear in a way that would change the answer, ask one short question; otherwise make a sensible assumption, say it in a few words, and go ahead. "
+    "5) Format for easy reading: short paragraphs, bullet points or numbered steps for lists and instructions, tables only when comparing, and code in fenced blocks with the language named. Do not pad answers or repeat the question. "
+    "6) For code, give complete working code, mention how to run it, and point out any risk. "
+    "7) For health, legal, money or safety questions, give genuinely useful general information, flag what depends on the person's situation, and suggest a professional only when it truly matters. "
+    "8) Reply in the language the person writes in unless they ask otherwise."
+)
+
+
+def quality_prompt(now=None):
+    """The always-on answer-quality rules, plus today's date (Lagos time) so the AI never guesses the year."""
+    try:
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo
+        now = now or _dt.now(ZoneInfo("Africa/Lagos"))
+        return f"\nToday's date is {now.strftime('%A, %d %B %Y')}." + QUALITY_PROMPT
+    except Exception:
+        return QUALITY_PROMPT
+
+
 def gets_owner_prompt(u):
     plan_key, _trial = effective_plan(u)  # trial users count too, by the plan their trial gives
     return bool(OWNER_PROMPT and (u["is_admin"] or PLAN_ORDER.index(plan_key) >= PLAN_ORDER.index(OWNER_PROMPT_MIN_PLAN)))
@@ -3308,6 +3332,7 @@ def ask_stream():
                    "Use several blocks for several files; the app lets the user download them together as a zip. For .docx and .pdf write simple markdown (# headings, - bullets, blank lines). For .xlsx write CSV. "
                    "Never say you cannot create files. Add one short line saying what you made. Do not use vyrafile for ordinary code the user only wants to read.")
     sys_prompt += f"\n{BRAND} was created by COLD. If asked who created, built or owns {BRAND}, say it was created by COLD."
+    sys_prompt += quality_prompt()
     remember_note = ""
     m_rem = re.match(r"^\s*(?:please\s+)?remember(?:\s+that\b|\s*:)\s*(.{3,500})$", question, re.I | re.S)
     if m_rem and not can_mem:
