@@ -80,16 +80,16 @@ def test_piper_is_the_default_when_no_google_key(client):
 def test_route_returns_wav_and_charges(client, monkeypatch):
     c, cat = client; took = []
     monkeypatch.setattr(vyra, "_voice_take", lambda uid, n: took.append(n) or {"id": uid})
-    monkeypatch.setattr(vyra.vyra_piper, "synthesize_long", lambda *a, **k: b"RIFFxxxx")
+    monkeypatch.setattr(vyra.vyra_piper, "render_plan", lambda plan, get, **k: (__import__("array").array("h", [1000, -1000] * 2205), 22050, [(0, 11, 0.0, 0.2)]))
     r = c.post("/api/voice/generate", json={"text": "Hello world", "voice": cat[0]["id"]}, headers=H)
-    assert r.status_code == 200 and r.mimetype == "audio/wav" and took == [11]
+    assert r.status_code == 200 and r.mimetype == "audio/wav" and took == [11] and r.data[:4] == b"RIFF"
 
 
 def test_route_refunds_when_engine_fails(client, monkeypatch):
     c, cat = client; gave = []
     monkeypatch.setattr(vyra, "_voice_take", lambda uid, n: {"id": uid}); monkeypatch.setattr(vyra, "_voice_give_back", lambda uid, n: gave.append(n))
     def boom(*a, **k): raise RuntimeError("voice download failed")
-    monkeypatch.setattr(vyra.vyra_piper, "synthesize_long", boom)
+    monkeypatch.setattr(vyra.vyra_piper, "render_plan", boom)
     r = c.post("/api/voice/generate", json={"text": "Hello world", "voice": cat[0]["id"]}, headers=H)
     assert r.status_code == 502 and gave == [11]
 
