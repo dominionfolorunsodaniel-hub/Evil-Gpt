@@ -67,3 +67,26 @@ Voice Studio on Piper: more polish
 - Voice search, language filter, favorites (star), 5 ready-made scripts (advert, announcement, YouTube intro, school notice, voicemail).
 - "Your recent clips": the last 8 clips are saved in the person's own browser for replay/download.
 - Admins also get an email for each new voice payment (when email sending is set up).
+
+
+BATCH 45, PART 1: Voice Studio engine upgrade (backend only; the Voice Studio page itself is not changed yet)
+Everything below already works for the CURRENT Voice Studio page, because it improves what the server does with the same request.
+Better voice quality
+- Numbers, naira/dollar/pound amounts (N2.5m, 1,500), times (3:30 pm, 14:30), dates (12/05/2026 read day first, 1st, 22nd), years, phone numbers (Nigerian and international), percent, abbreviations (Dr., Engr., CEO, OTP...), emails and links are now read naturally. File: vyra_voicetools.py.
+- Pronunciation dictionary: "Vyra" is said "Veera" by default. Add more for the whole site with the VOICE_DICTIONARY setting in Render, for example {"Tunde": "Toon-day"}. The request can also carry a personal "dictionary" list (up to 60 words).
+- Pauses: [pause 2s] or [pause 500ms] inside the text (up to 10 s each, 60 s in all, free of charge). Request settings "pause" (between sentences) and "comma" (after commas, 0 to 0.8 s).
+- Every clip is trimmed of silence/clicks at the start and end (with a tiny fade) and brought to the same loudness (about -20 dBFS, never clipping).
+- Voice style (steady to expressive): request setting "style" 0 to 1, mapped to Piper's own noise settings. Middle (0.5) or no value leaves each voice exactly as its maker set it. If the installed Piper does not support it, it is ignored safely.
+- "Recommended" voices (a hand-written list in vyra_voicetools.py, RECOMMENDED) always sit at the top of the list, and voices now carry categories: recommended, female, male, deep, young, newsreader, storyteller. Names not in the live library are skipped.
+More features (all through the existing /api/voice/generate)
+- Multi-voice scripts: send "multi": true and "cast": {"Ada": voiceId, "Tunde": voiceId}; lines like "Ada: Hello" use that voice (max 6 speakers, locked voices are refused). Each voice is loaded once.
+- /api/voice/check (free, nothing spent): characters it will cost (tags and names are not charged), estimated length, speakers found, language-mismatch tip, and whether the script would be blocked.
+- Clip answers now carry headers X-Voice-Seconds, X-Voice-Format and X-Voice-Timeline (where each sentence starts and ends in seconds). The timeline is what the later "Read my text" highlighting and the .srt subtitle download will use.
+- MP3 and "whatsapp" (small MP3) formats: only offered when the free add-on "lameenc" installs on Render (render.yaml tries it as a separate step). If it does not install, the server says formats = ["wav"] and everything else still works.
+Safer and more reliable
+- Abuse filter: refuses scripts that ask for OTP/BVN/PIN, fake prize or fake bank/EFCC scams, hate against groups, or direct threats, BEFORE charging (error code voice_blocked). A warning like "never share your OTP" is allowed. Admins are exempt. Add your own words with VOICE_BLOCK_WORDS (comma separated). It is a simple filter and will miss some things and can wrongly block some.
+- Queue: one clip is made at a time, up to 3 more wait (at most VOICE_QUEUE_WAIT seconds, default 25). Beyond that the person is told to retry, and is never charged while waiting. /api/voice/queue shows the place in line. This keeps the 8 web threads free for the rest of the site.
+- Clearer errors: "voice_timeout" (text too long, characters returned), "voice_download" (voice file could not be fetched, characters returned), and the voice file download retries once.
+Not done yet (needs the page changes or a database change; planned next): the new controls on the page, text highlighting, drafts, history search, bulk zip, shareable links, subtitles download button, usage page, renewal reminders, promo codes, referral reward, admin voice dashboard, health check page, first-time tour, more ready-made scripts, background music.
+Tests: tests/test_batch45.py (26 new). Whole suite: 159 passed.
+Could NOT be tested here: real Piper voices, real MP3 encoding (lameenc), how the voices actually sound, memory on the real Render server, and the "Recommended" and category lists were not listened to.
