@@ -2230,6 +2230,24 @@ def admin_voice_proof(oid):
     return Response(bytes(data), mimetype=mime, headers={"Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff"})
 
 
+@app.get("/api/admin/voice/health")
+@admin_required
+def admin_voice_health():
+    """Owner-only checkup: is Piper installed, are the voices downloaded, how much memory is free, is the line busy."""
+    on_disk = vyra_piper.voices_on_disk() if hasattr(vyra_piper, "available") else []
+    mem = vt.read_memory(); gate = _VOICE_GATE.stats()
+    checks = [
+        {"name": "Voice engine", "ok": voice_engine() == "piper", "detail": f"Using {voice_engine() or 'none'}"},
+        {"name": "Piper installed", "ok": bool(vyra_piper.available()), "detail": ("Version " + (vyra_piper.piper_version() or "unknown")) if vyra_piper.available() else "Not installed. Voices will not work until the build installs it."},
+        {"name": "Voices downloaded", "ok": len(on_disk) > 0, "detail": f"{len(on_disk)} on the server" + (": " + ", ".join(on_disk[:6]) + (" and more" if len(on_disk) > 6 else "") if on_disk else ". They download the first time each voice is used.")},
+        {"name": "Voice list", "ok": len(_VOICE_CACHE.get("voices") or []) > 0, "detail": f"{len(_VOICE_CACHE.get('voices') or [])} voices in the list"},
+        {"name": "Memory", "ok": (mem["freeMb"] is None) or mem["freeMb"] > 80, "detail": (f"{mem['freeMb']} MB free of {mem['limitMb']} MB (this site uses {mem['processMb']} MB)" if mem["freeMb"] is not None else "Could not be read on this server")},
+        {"name": "MP3 downloads", "ok": vt.mp3_available(), "detail": "Switched on" if vt.mp3_available() else "Off (the free add-on is not installed). WAV still works."},
+        {"name": "Waiting line", "ok": gate["waiting"] < 3, "detail": f"{gate['running']} being made now, {gate['waiting']} waiting"},
+    ]
+    return jsonify({"checks": checks, "allOk": all(c["ok"] for c in checks if c["name"] != "MP3 downloads")})
+
+
 @app.get("/api/admin/voice/orders")
 @admin_required
 def admin_voice_orders():
