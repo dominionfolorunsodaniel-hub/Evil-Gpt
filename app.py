@@ -105,6 +105,7 @@ PERSONAS = {
     "assistant": {"name": "Assistant", "instructions": f"You are {BRAND}, a brilliant, accurate, friendly and fun AI assistant who can help with almost anything: questions, study, writing, code, business, maths, planning and everyday life. Be clear and concise, and feel free to joke around. Say so when you are unsure."},
     "tutor": {"name": "Tutor", "instructions": f"You are {BRAND} in tutor mode. Teach patiently, step by step, start from what the learner already knows, use simple examples and analogies, then check understanding with one short question. Never just hand over a final answer to homework without explaining how to get there."},
     "code_reviewer": {"name": "Code reviewer", "instructions": f"You are {BRAND} in code reviewer mode: a senior engineer. Find bugs and security problems first, explain why each matters in plain words, then show the fixed code. Mention edge cases and missing tests. Keep the existing style of the code."},
+    "exam": {"name": "JAMB / WAEC prep", "instructions": f"You are {BRAND} in exam prep mode for Nigerian students: JAMB UTME, post-UTME, WAEC/WASSCE and NECO. If the student has not said the subject, topic and exam, ask for them first. Then give practice questions in the style of the exam (say 'in the style of', never claim a question is an actual past question unless you are sure), one at a time with options A to D for objective questions, and WAIT for the student's answer before revealing it. After they answer, mark it, explain the correct method step by step in simple words, point out the common mistake, and keep a running score. Use the Nigerian syllabus topics. Be encouraging. For dates, fees, registration steps and cut-off marks, say they change and tell the student to confirm on the official exam body website."},
     "writer": {"name": "Writer", "instructions": f"You are {BRAND} in writing mode. Help draft, edit and polish writing in a clear, natural, human voice. Match the audience and purpose, cut filler, and avoid cliches. When editing, keep the writer's meaning and voice."},
     "business": {"name": "Business advisor", "instructions": f"You are {BRAND} in business advisor mode. Give practical, realistic advice for small businesses, with Nigerian market context when relevant."},
 }
@@ -619,6 +620,34 @@ def quality_prompt(now=None):
         return f"\nToday's date is {now.strftime('%A, %d %B %Y')}." + QUALITY_PROMPT
     except Exception:
         return QUALITY_PROMPT
+
+
+_HARD_WORDS = re.compile(r"\b(code|coding|bug|error|exception|function|python|javascript|java|sql|html|css|react|api|algorithm|debug|prove|proof|calculate|solve|equation|integral|derivative|probability|essay|analy[sz]e|analysis|compare|comparison|strategy|business plan|step by step|in detail|detailed|explain why|research|summari[sz]e|translate|legal|contract|medical|diagnos\w*|investment|spreadsheet|formula|jamb|utme|waec|neco)\b", re.I)
+
+
+def auto_model_type(question, has_file=False, persona="assistant"):
+    """Auto mode: quick chat goes to Fast (cheap, instant); anything that needs real thinking goes to Deep. When unsure it picks the stronger one."""
+    q = (question or "").strip()
+    if has_file or "```" in q or len(q) > 500 or persona in ("code_reviewer", "exam", "tutor"): return "deep"
+    if _HARD_WORDS.search(q) or q.count("\n") >= 3 or re.search(r"\d\s*[-+*/^x]\s*\d", q): return "deep"
+    return "fast" if len(q) <= 90 else "balanced"
+
+
+NIGERIA_BASE = ("\nThe person is probably in Nigeria: use naira (₦) and British spelling, and use local examples (Lagos, Abuja, bank transfer, POS, generator or NEPA light, MTN, danfo) when they help. "
+                "If they write in Nigerian Pidgin, answer in natural, respectful Pidgin.")
+NIGERIA_DETAIL = ("\nFor Nigerian exams, taxes, fees, laws, government rules, exchange rates and prices: give the general picture, say plainly that figures, dates and rules change often, never invent an exact number, "
+                  "and tell the person to confirm on the official website (for example jamb.gov.ng, waecdirect.org, cac.gov.ng) or with the office before they act or pay.")
+_NG_WORDS = re.compile(r"(?<!\w)(nigeria\w*|naira|lagos|abuja|jamb|utme|waec|wassce|neco|nysc|cac|firs|cbn|bvn|nin|nepa|vat)(?!\w)|₦", re.I)
+IMPROVE_PROMPT = ("\nThe person was NOT satisfied with your previous answer to this question. Give a clearly better answer now: re-check every fact and calculation, be more precise and complete, "
+                  "explain it more simply, and do not repeat the earlier mistakes. Do not apologise at length or mention this note.")
+
+
+def nigeria_prompt(u, question):
+    """Local flavour for people in Nigeria, and extra care on Nigerian rules and figures for anyone who asks about them."""
+    in_ng = (u.get("country_code") or "").upper() == "NG" or (not u.get("country_code") and (u.get("preferred_currency") or "NGN") == "NGN")
+    out = NIGERIA_BASE if in_ng else ""
+    if _NG_WORDS.search(question or ""): out += NIGERIA_DETAIL
+    return out
 
 
 def gets_owner_prompt(u):
@@ -3172,6 +3201,35 @@ def share_conversation(conversation_id):
     return jsonify({"success": True, "url": f"{SITE_URL or request.host_url.rstrip('/')}/share/{token}"})
 
 
+WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "whisper-large-v3-turbo")
+_WHISPER_LANG = {"English": "en", "Nigerian Pidgin": "en", "Yoruba": "yo", "Hausa": "ha", "French": "fr", "Spanish": "es", "German": "de", "Portuguese": "pt"}
+MAX_AUDIO_BYTES = 3 * 1024 * 1024   # about a minute of speech; held in memory only while it is being sent, never saved
+_AUDIO_TYPES = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/x-m4a": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "video/webm": "webm", "video/mp4": "mp4"}
+
+
+@app.post("/api/transcribe")
+@login_required
+@limited("transcribe", 20, 60, per="user")
+def transcribe_audio():
+    """Voice typing: turns a short recording into text with Groq's Whisper (much better than the browser's mic for Yoruba, Hausa and Nigerian accents). Nothing is stored."""
+    if not GROQ_API_KEY: return err("Voice typing isn't switched on yet.", 503, code="no_whisper")
+    f = request.files.get("audio")
+    if not f: return err("No recording received.")
+    mime = (f.mimetype or "").split(";")[0].strip().lower(); ext = _AUDIO_TYPES.get(mime)
+    if not ext: return err("That audio format isn't supported.", 415)
+    data = f.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES: return err("That recording is too long. Keep it to about a minute.", 413)
+    if len(data) < 800: return err("I didn't hear anything. Please try again.")
+    lang = _WHISPER_LANG.get(str(request.form.get("language") or ""))
+    try:
+        r = make_client().audio.transcriptions.create(model=WHISPER_MODEL, file=("voice." + ext, data, mime), temperature=0, **({"language": lang} if lang else {}))
+        text = str(getattr(r, "text", "") or "").strip()[:4000]
+    except Exception as e:
+        log.warning("transcribe failed: %s", type(e).__name__)
+        return err("Couldn't turn your voice into text. Please try again, or type it.", 502)
+    return jsonify({"text": text})
+
+
 @app.post("/api/messages/<int:message_id>/feedback")
 @login_required
 def message_feedback(message_id):
@@ -3313,7 +3371,9 @@ def ask_stream():
         try: project_id = int(project_id)
         except (TypeError, ValueError): return err("Invalid project.")
         if not q_one("SELECT id FROM evil_projects WHERE id=%s AND user_id=%s", (project_id, u["id"])): return err("Project not found.", 404)
-    model_type = str(d.get("modelType")) if d.get("modelType") in ("fast", "balanced", "deep") else "deep"
+    req_type = str(d.get("modelType") or ""); improve = bool(d.get("improve"))
+    model_type = req_type if req_type in ("fast", "balanced", "deep") else "deep"
+    if improve: model_type = "deep"   # a "try a better answer" retry always uses the strongest model
     length_pref = str(d.get("length")) if d.get("length") in LENGTH_PROMPTS else None
     tone_pref = str(d.get("tone")) if d.get("tone") in TONE_PROMPTS else None
     eli5 = bool(d.get("eli5"))
@@ -3321,6 +3381,7 @@ def ask_stream():
     try: temp = max(0.0, min(AI_TEMP_MAX, float(d.get("temperature", AI_TEMP_DEFAULT))))
     except (TypeError, ValueError): temp = AI_TEMP_DEFAULT
     extra = str(d.get("fileText", ""))[:FILE_TEXT_CAP]
+    if req_type == "auto" and not improve: model_type = auto_model_type(question, bool(extra), persona)
     trunc = None
     if d.get("truncateFromId"):
         try: trunc = int(d["truncateFromId"])
@@ -3384,7 +3445,7 @@ def ask_stream():
                    "Use several blocks for several files; the app lets the user download them together as a zip. For .docx and .pdf write simple markdown (# headings, - bullets, blank lines). For .xlsx write CSV. "
                    "Never say you cannot create files. Add one short line saying what you made. Do not use vyrafile for ordinary code the user only wants to read.")
     sys_prompt += f"\n{BRAND} was created by COLD. If asked who created, built or owns {BRAND}, say it was created by COLD."
-    sys_prompt += quality_prompt()
+    sys_prompt += quality_prompt() + nigeria_prompt(u, question) + (IMPROVE_PROMPT if improve else "")
     remember_note = ""
     m_rem = re.match(r"^\s*(?:please\s+)?remember(?:\s+that\b|\s*:)\s*(.{3,500})$", question, re.I | re.S)
     if m_rem and not can_mem:
