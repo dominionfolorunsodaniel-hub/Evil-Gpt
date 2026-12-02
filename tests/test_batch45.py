@@ -484,3 +484,42 @@ def test_daily_pool_is_valid():
     d = json.loads(out); assert len(d) >= 14
     assert len({x["q"] for x in d}) == len(d)
     for x in d: assert len(x["o"]) == 4 and len(set(x["o"])) == 4 and 0 <= x["a"] < 4 and x["e"] and x["q"].endswith(("?",))
+
+
+# ---- part 7: owner prompt, progress steps, device ----
+def _u(plan="free", admin=False, trial=False, expired=False):
+    return {"id": 1, "is_admin": admin, "plan": plan, "plan_expired": expired, "trial_active": trial}
+
+
+def test_owner_prompt_goes_to_business_enterprise_admin_only(monkeypatch):
+    monkeypatch.setattr(vyra, "OWNER_PROMPT", "BE BOLD"); monkeypatch.setattr(vyra, "OWNER_PROMPT_MIN_PLAN", "business")
+    g = vyra.gets_owner_prompt
+    assert g(_u("business")) and g(_u("enterprise")) and g(_u("free", admin=True))
+    assert not g(_u("pro")) and not g(_u("free")) and not g(_u("starter"))
+    assert not g(_u("free", trial=True))                 # a free trial is not a paying Business customer
+    assert not g(_u("business", expired=True))           # lapsed plan falls back to normal
+    monkeypatch.setattr(vyra, "OWNER_PROMPT", ""); assert not g(_u("enterprise", admin=True))
+
+
+def test_chat_route_swaps_normal_prompt_for_owner_prompt():
+    src = open("app.py", encoding="utf-8").read()
+    i = src.index("owner_mode = gets_owner_prompt(u)"); seg = src[i:i + 3500]
+    assert 'if owner_mode: sys_prompt = "OWNER INSTRUCTIONS' in seg and "if not owner_mode: sys_prompt += (" in seg
+    assert "if not owner_mode:\n        sys_prompt += f\"\\n{BRAND} was created by COLD" in seg and "quality_prompt() + nigeria_prompt" in seg
+    assert seg.index("quality_prompt()") > seg.index("if not owner_mode:\n        sys_prompt += f")   # quality + Nigeria notes sit inside the skipped block
+
+
+def test_progress_steps_and_device_prompt():
+    s = vyra.progress_steps("deep", True, False, 2, True, True)
+    assert s[0] == "Reading your attached file" and "Using 2 things" in s[1] and "Following your Vyra instructions" in s and s[-1] == "Writing the answer" and any("Re-checking" in x for x in s)
+    assert vyra.progress_steps("fast", False, False, 0, False, False) == ["Fast mode: answering quickly", "Writing the answer"]
+    assert "a phone (iPhone/iOS)" in vyra.device_prompt({"kind": "phone", "os": "iOS"}) and "compact" in vyra.device_prompt({"kind": "phone"})
+    assert vyra.device_prompt({}) == "" and vyra.device_prompt({"kind": "<script>"}) == "" and "<" not in vyra.device_prompt({"kind": "computer", "os": "<x>"})
+    assert vyra.device_prompt("junk") == ""
+
+
+def test_part7_page_wiring():
+    js = open("static/script.js", encoding="utf-8").read()
+    assert "device: deviceInfo()" in js and "ev.step" in js and "function finishSteps" in js
+    out = __import__("subprocess").run(["node", "-e", "Object.defineProperty(globalThis,'navigator',{value:{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)',maxTouchPoints:5}});" + js[js.index("function deviceInfo()"):js.index("function showStep")] + "console.log(JSON.stringify(deviceInfo()))"], capture_output=True, text=True, check=True).stdout
+    assert json.loads(out) == {"kind": "phone", "os": "iOS"}
