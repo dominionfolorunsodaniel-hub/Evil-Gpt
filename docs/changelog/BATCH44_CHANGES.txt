@@ -151,3 +151,11 @@ Files changed: app.py, static/script.js, static/style.css, templates/index.html,
 Tests: 177 pass (6 new groups: Auto mode, Nigeria prompt, exam persona, transcribe routes, page wiring, question pool).
 NOT TESTED for real: Whisper with real voices, real Groq answers (whether Auto and Double-check give better answers), real iPhone mic, Groq free-tier limits for Whisper (check your Groq dashboard after deploy).
 Possible risk: set WHISPER_MODEL in Render only if you want a different Whisper model; the default is whisper-large-v3-turbo.
+
+
+=== PART 7: owner prompt for Business/Enterprise/admin, "what I did" steps, device match ===
+1. Owner prompt: for Business, Enterprise and admin accounts, your OWNER_PROMPT now REPLACES the normal personality, creator line, quality notes and Nigeria notes (before, it was added on top of them). Still kept for everyone: the file-download rule, security rule, memory, language and length settings. Free trials no longer get the owner prompt (they only borrow Enterprise features). The persona picker has no effect for these accounts. Check on the admin page: /api/admin/... owner-prompt status shows "appliesToYou".
+2. "What I did" steps: while the AI works, a short list shows real steps (reading your file, using remembered things, which mode, writing). When the answer starts it folds into "What I did (N steps)". These are real facts about the request, NOT the AI's private reasoning.
+3. Device match: the browser tells the AI "phone/tablet/computer" and iOS/Android/Windows/Mac/Linux (fixed words only). The AI then gives tap/click and Settings steps that fit, and keeps phone replies compact. The layout itself was already responsive.
+Files changed: app.py, static/script.js, static/style.css, tests/test_batch45.py, this file.
+Tests: 181 pass. NOT tested end to end: the real chat route with a real Groq key (only the pieces and the code layout were tested), so after deploying, chat once as a Business/admin account and once as a free account to see the difference.
