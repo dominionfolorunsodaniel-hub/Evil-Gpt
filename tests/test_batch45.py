@@ -416,3 +416,71 @@ def test_page_has_every_new_control():
     for fn in ("voiceCheck", "renderCast", "shareVoice", "buildSrt", "loadVoiceHealth", "voiceBody"):
         assert f"function {fn}" in js or f"async function {fn}" in js, fn
     assert "voice_busy" in js and "api/voice/check" in js and "api/admin/voice/health" in js and "X-Voice-Timeline" in js
+
+
+# ---- part 6: Auto mode, Nigeria boost, voice typing, front-end wiring ----
+def test_auto_mode_picks_sensibly():
+    a = vyra.auto_model_type
+    assert a("hi") == "fast" and a("what is the capital of Ghana?") == "fast"
+    assert a("Tell me a short bedtime story about a brave little tortoise who lives in a big green forest near a river") == "balanced"
+    assert a("x" * 600) == "deep" and a("hi", has_file=True) == "deep"
+    assert a("fix this\n```py\nprint(1)\n```") == "deep" and a("hi", persona="exam") == "deep"
+    assert a("solve 12*15") == "deep" and a("a\nb\nc\nd") == "deep" and a("") == "fast"
+
+
+def test_exam_persona_exists_and_improve_prompt_is_short():
+    assert "exam" in vyra.PERSONAS and "JAMB" in vyra.PERSONAS["exam"]["name"]
+    assert len(vyra.IMPROVE_PROMPT) < 600 and len(vyra.NIGERIA_BASE) + len(vyra.NIGERIA_DETAIL) < 1500
+
+
+def test_nigeria_prompt_local_vs_abroad_and_keywords():
+    ng = {"country_code": "NG"}; us = {"country_code": "US"}
+    assert "naira" in vyra.nigeria_prompt(ng, "hello").lower() and vyra.nigeria_prompt(us, "hello") == ""
+    assert vyra.nigeria_prompt(us, "What is the JAMB cut-off?") == vyra.NIGERIA_DETAIL
+    assert vyra.nigeria_prompt({}, "hi") == vyra.NIGERIA_BASE   # nothing known = assume Nigeria
+    assert vyra.nigeria_prompt(us, "my vatican trip") == ""      # word boundaries: 'vat' inside a word doesn't count
+
+
+class _Say:
+    def __init__(self, text): self.text = text
+class _Audio:
+    def __init__(self, fn): self.transcriptions = type("T", (), {"create": staticmethod(fn)})
+class _Fake:
+    def __init__(self, fn): self.audio = _Audio(fn)
+
+
+def _up(c, data=b"x" * 2000, mime="audio/webm", lang="Yoruba"):
+    import io as _io
+    return c.post("/api/transcribe", data={"audio": (_io.BytesIO(data), "v.webm", mime), "language": lang}, headers=H, content_type="multipart/form-data")
+
+
+def test_transcribe_paths(client, monkeypatch):
+    c, _ = client; seen = {}
+    def ok(**k): seen.update(k); return _Say("  bawo ni  ")
+    monkeypatch.setattr(vyra, "GROQ_API_KEY", "k"); monkeypatch.setattr(vyra, "make_client", lambda: _Fake(ok))
+    r = _up(c); assert r.status_code == 200 and r.get_json()["text"] == "bawo ni" and seen["language"] == "yo"
+    assert _up(c, lang="English").status_code == 200
+    assert _up(c, mime="text/plain").status_code == 415
+    assert _up(c, data=b"x" * (vyra.MAX_AUDIO_BYTES + 5)).status_code == 413
+    assert _up(c, data=b"x" * 10).status_code == 400
+    assert c.post("/api/transcribe", data={}, headers=H, content_type="multipart/form-data").status_code == 400
+    def boom(**k): raise RuntimeError("down")
+    monkeypatch.setattr(vyra, "make_client", lambda: _Fake(boom)); assert _up(c).status_code == 502
+    monkeypatch.setattr(vyra, "GROQ_API_KEY", ""); r = _up(c); assert r.status_code == 503 and r.get_json()["code"] == "no_whisper"
+
+
+def test_part6_page_wiring():
+    js = open("static/script.js", encoding="utf-8").read(); html = open("templates/index.html", encoding="utf-8").read(); css = open("static/style.css", encoding="utf-8").read()
+    assert 'id="mode-auto"' in html and 'id="prompts-btn"' in html and html.index('id="mode-auto"') < html.index('id="mode-fast"')
+    assert '["auto", "fast", "balanced", "deep"]' in js and 'data-act="verify"' in js and 'data-act="retry"' in js and "improve: !!opts.improve" in js
+    assert "/api/transcribe" in js and "vyra-prompts:" in js and "renderDaily()" in js and ".dq{" in css
+
+
+def test_daily_pool_is_valid():
+    import subprocess, re as _re
+    js = open("static/script.js", encoding="utf-8").read()
+    block = js[js.index("const DAILY = ["):js.index("const dailyDay")]
+    out = subprocess.run(["node", "-e", block + "\nconsole.log(JSON.stringify(DAILY))"], capture_output=True, text=True, check=True).stdout
+    d = json.loads(out); assert len(d) >= 14
+    assert len({x["q"] for x in d}) == len(d)
+    for x in d: assert len(x["o"]) == 4 and len(set(x["o"])) == 4 and 0 <= x["a"] < 4 and x["e"] and x["q"].endswith(("?",))
