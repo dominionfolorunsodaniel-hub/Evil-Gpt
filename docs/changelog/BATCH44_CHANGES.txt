@@ -99,3 +99,10 @@ BATCH 45, PART 2: smarter answers (all 5 built-in modes)
 - Where: app.py (QUALITY_PROMPT, quality_prompt(), PERSONAS). Test added in tests/test_batch45.py. Suite: 160 passed.
 - Honest limits: this makes the SAME models answer better and more carefully. It cannot make them know everything or match every other AI; answer quality is mainly set by the Groq models you choose (GROQ_MODEL, GROQ_BALANCED_MODEL, GROQ_FAST_MODEL). Not tested against real Groq answers here.
 - NOT done: the full-site look and feel upgrade (I could not view the pages here, so I did not change the design blind), and the full-site security/bug audit beyond the existing tests.
+
+
+BATCH 45, PART 3: tidy top bar and mode switch on phones (static/style.css only, appended at the end)
+- "Vyra AI" no longer wraps onto two lines, and the plan button (for example "Infinity") is no longer cut off at the right edge. Checked by rendering the page at phone width (360 px): no sideways overflow on the home screen or with the pinned-messages button showing.
+- The keyboard-shortcuts button is hidden on phones (it means nothing there). On very small phones (420 px or less) the "copy whole conversation" top button is hidden; the copy button under each reply still works.
+- Fast / Balanced / Deep now sits inside a soft rounded control with a gentle shadow on the chosen mode, and the message box gets a soft glow when you type.
+- Checked only on a computer-made preview in a 360 px window with sample data, not on your real phone. Please send a new screenshot after you upload it.
