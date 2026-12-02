@@ -258,6 +258,7 @@ SCHEMA = [
     "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS country_code VARCHAR(2)",
     "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(40) NOT NULL DEFAULT 'English'",
     "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS preferred_currency VARCHAR(3) NOT NULL DEFAULT 'NGN'",
+    "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS location_set BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE TABLE IF NOT EXISTS evil_projects (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, name VARCHAR(100) NOT NULL, instructions TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS evil_project_files (id BIGSERIAL PRIMARY KEY, project_id BIGINT NOT NULL REFERENCES evil_projects(id) ON DELETE CASCADE, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, filename VARCHAR(200) NOT NULL, content TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS evil_memories (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, memory TEXT NOT NULL, source VARCHAR(30) NOT NULL DEFAULT 'user', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
@@ -473,7 +474,7 @@ def limited(name, limit, window, per="ip", closed=False):
 
 
 USER_COLS = """id,username,email,public_id,plan,is_admin,is_verified,trial_ends_at,bonus_messages,streak_count,custom_persona,referral_code,is_suspended,
-    about_me,ai_nickname,session_version,last_seen_changelog,country_code,preferred_language,preferred_currency,
+    about_me,ai_nickname,session_version,last_seen_changelog,country_code,preferred_language,preferred_currency,location_set,
     (trial_ends_at IS NOT NULL AND trial_ends_at > NOW()) AS trial_active,
     (plan_expires_at IS NOT NULL AND plan_expires_at < NOW()) AS plan_expired,
     plan_expires_at, (last_streak_date = """ + TODAY + """) AS checked_in_today,
@@ -932,6 +933,39 @@ def get_preferences():
                     "language": u.get("preferred_language") or defaults["language"], "autoDetected": bool(country),
                     "needsSetup": not u.get("country_code")})
 
+# Timezone -> country for the countries we have a currency for. A timezone is a far better clue than the phone's language
+# (many Nigerians use US-English phones), and needs no outside service. Unknown zones simply mean "not Nigeria": prices show in US dollars.
+_TZ_COUNTRY = {"Africa/Lagos": "NG", "Africa/Accra": "GH", "Africa/Nairobi": "KE", "Africa/Johannesburg": "ZA", "Europe/London": "GB", "Europe/Paris": "FR",
+               "Europe/Berlin": "DE", "Europe/Madrid": "ES", "America/Sao_Paulo": "BR", "America/Toronto": "CA", "America/Vancouver": "CA", "America/Edmonton": "CA",
+               "America/Halifax": "CA", "America/Winnipeg": "CA", "America/New_York": "US", "America/Chicago": "US", "America/Denver": "US", "America/Los_Angeles": "US",
+               "America/Phoenix": "US", "America/Anchorage": "US", "Pacific/Honolulu": "US"}
+
+
+def country_from_request(timezone=""):
+    """('NG', 'header'|'timezone') or ('', ''). A real geo header from the host (Cloudflare etc.) wins over the browser timezone."""
+    for h in ("CF-IPCountry", "X-Vercel-IP-Country", "CloudFront-Viewer-Country", "X-Country-Code"):
+        c = (request.headers.get(h) or "").strip().upper()
+        if re.fullmatch(r"[A-Z]{2}", c) and c not in ("XX", "T1"): return c, "header"
+    tz = str(timezone or "").strip()
+    if tz and re.fullmatch(r"[A-Za-z0-9_+/-]{1,64}", tz):
+        return _TZ_COUNTRY.get(tz, "ZZ"), "timezone"   # ZZ = somewhere we have no special price for
+    return "", ""
+
+
+@app.post("/api/preferences/detect")
+@login_required
+@limited("locdetect", 20, 60, per="user")
+def detect_preferences():
+    """Runs once per person: picks their currency from where they are. Never overrides a choice they made themselves."""
+    u = request.user
+    if u.get("location_set") or u.get("is_admin"): return jsonify({"applied": False, "currency": u.get("preferred_currency") or "NGN"})
+    country, how = country_from_request(body().get("timezone"))
+    if not country: return jsonify({"applied": False, "currency": u.get("preferred_currency") or "NGN"})
+    currency = COUNTRY_DEFAULTS.get(country, {"currency": "USD"})["currency"]
+    q_run("UPDATE evil_users SET country_code=%s,preferred_currency=%s,location_set=TRUE WHERE id=%s AND location_set=FALSE", (None if country == "ZZ" else country, currency, u["id"]))
+    return jsonify({"applied": True, "country": None if country == "ZZ" else country, "currency": currency, "by": how})
+
+
 @app.post("/api/preferences")
 @login_required
 def save_preferences():
@@ -942,8 +976,8 @@ def save_preferences():
     if country and not re.fullmatch(r"[A-Z]{2}", country): return err("Invalid country code.")
     if currency not in SUPPORTED_CURRENCIES: return err("Unsupported currency.")
     if language not in SUPPORTED_LANGUAGES: return err("Unsupported language.")
-    q_run("UPDATE evil_users SET country_code=%s,preferred_currency=%s,preferred_language=%s WHERE id=%s",
-          (country or None, currency, language, request.user["id"]))
+    q_run("UPDATE evil_users SET country_code=%s,preferred_currency=%s,preferred_language=%s,location_set=TRUE WHERE id=%s",
+          (country or None, currency, language, request.user["id"]))   # a person's own choice is never overwritten by detection
     return jsonify({"success": True, "country": country or None, "currency": currency, "language": language})
 
 @app.get("/api/projects")
@@ -2319,7 +2353,7 @@ def me():
                  "planExpiresAt": iso(u["plan_expires_at"]), "customPersona": u["custom_persona"] or "", "canUsePersona": can_persona,
                  "referralCode": u["referral_code"], "referrals": refs, "aboutMe": u["about_me"] or "", "aiNickname": u["ai_nickname"] or "",
                  "hasNewsUpdate": (u["last_seen_changelog"] or 0) < CHANGELOG_VERSION,
-                 "country": u.get("country_code"), "currency": u.get("preferred_currency") or "NGN",
+                 "country": u.get("country_code"), "currency": u.get("preferred_currency") or "NGN", "locationSet": bool(u.get("location_set")),
                  "language": u.get("preferred_language") or "English", "trialEndsAt": iso(u["trial_ends_at"]),
                  "canUseMemory": can_use_memory(u), "aiTemp": {"default": AI_TEMP_DEFAULT, "max": AI_TEMP_MAX}, "maxChats": chat_limit(u), "maxChatMsgs": chat_msg_limit(u), "maxChars": message_limit(u), "maxFileMb": file_limit_mb(u), "memoryPlan": MEMORY_PLAN_NAME},
         "usage": usage_status(u),
