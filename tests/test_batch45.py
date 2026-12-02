@@ -302,3 +302,57 @@ def test_quality_prompt_has_date_and_rules_and_personas_are_sharper():
     assert len(vyra.QUALITY_PROMPT) < 2200   # stays small: it is sent with every message on a free AI plan
     assert all(k in vyra.PERSONAS for k in ("assistant", "tutor", "code_reviewer", "writer", "business"))
     assert "security" in vyra.PERSONAS["code_reviewer"]["instructions"]
+
+
+# ---- batch 45 part 4: location -> currency, labels, greeting ----
+@pytest.fixture
+def loc(client, monkeypatch):
+    c, _ = client; saved = []
+    monkeypatch.setattr(vyra, "q_run", lambda sql, params=(): saved.append(params))
+    return c, saved
+
+
+def detect(c, tz=None, headers=None, user=None, monkeypatch=None):
+    h = dict(H, **(headers or {}))
+    return c.post("/api/preferences/detect", json={"timezone": tz} if tz is not None else {}, headers=h).get_json()
+
+
+def test_detect_nigeria_stays_naira_even_on_us_english_phone(loc):
+    c, saved = loc
+    r = detect(c, "Africa/Lagos")
+    assert r["applied"] and r["country"] == "NG" and r["currency"] == "NGN" and saved[0][:2] == ("NG", "NGN")
+
+
+def test_detect_abroad_gets_their_currency_and_unknown_zone_gets_dollars(loc):
+    c, saved = loc
+    assert detect(c, "Europe/London")["currency"] == "GBP"
+    r = detect(c, "Asia/Kolkata")
+    assert r["applied"] and r["currency"] == "USD" and r["country"] is None and saved[-1][0] is None
+
+
+def test_detect_header_beats_timezone(loc):
+    c, _ = loc
+    r = detect(c, "Africa/Lagos", headers={"CF-IPCountry": "GB"})
+    assert r["country"] == "GB" and r["by"] == "header"
+    assert detect(c, "Africa/Lagos", headers={"CF-IPCountry": "XX"})["country"] == "NG"   # "unknown" headers are ignored
+
+
+def test_detect_never_overrides_a_saved_choice_or_admin_or_bad_input(loc, monkeypatch):
+    c, saved = loc
+    monkeypatch.setattr(vyra, "current_user", lambda: dict(USER, location_set=True, preferred_currency="USD"))
+    r = detect(c, "Africa/Lagos"); assert r == {"applied": False, "currency": "USD"} and not saved
+    monkeypatch.setattr(vyra, "current_user", lambda: dict(USER, is_admin=True)); assert detect(c, "Europe/London")["applied"] is False
+    monkeypatch.setattr(vyra, "current_user", lambda: dict(USER))
+    assert detect(c)["applied"] is False and detect(c, "bad zone; drop table")["applied"] is False and not saved
+
+
+def test_manual_choice_is_remembered_so_detection_stops(loc):
+    c, saved = loc
+    r = c.post("/api/preferences", json={"currency": "USD"}, headers=H); assert r.status_code == 200
+    assert "location_set=TRUE" in __import__("inspect").getsource(vyra.save_preferences).replace(" ", "")
+
+
+def test_front_end_wiring_exists():
+    js = open("static/script.js", encoding="utf-8").read(); css = open("static/style.css", encoding="utf-8").read()
+    assert "detectLocationOnce()" in js and "/api/preferences/detect" in js and "friendlyName(S.user.username)" in js
+    assert ".suggest button>span{display:inline}" in css   # the labels an older rule had hidden
