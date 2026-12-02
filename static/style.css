@@ -584,3 +584,22 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .api-trial.warn{border-color:var(--bad);color:var(--text);background:#ff7a8a14}
 .api-tbl tr.key-expired td{opacity:.6}
 .pill.bad{color:var(--bad);border-color:#ff7a8a66;background:#ff7a8a14}
+
+/* ---- batch 45 polish: a tidy, professional top bar and mode switch on phones ---- */
+.topbar h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto;letter-spacing:-.01em}
+.top-actions{flex:0 0 auto;min-width:0}
+.top-actions #top-plan{max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.tools .seg{background:var(--raised);border:1px solid var(--line);padding:3px;border-radius:99px}
+.tools .seg button.on{box-shadow:0 1px 6px #6c4dff40}
+.tools .seg button{transition:background .15s,color .15s}
+.composer:focus-within{box-shadow:0 0 0 3px var(--brand-wash)}
+@media(hover:none){#shortcuts-btn{display:none}}   /* keyboard shortcuts mean nothing on a phone */
+@media(max-width:600px){
+  .topbar{gap:8px;padding:0 10px}
+  .topbar h1{font-size:16px}
+  .top-actions{gap:6px}
+  .top-actions .icon-btn{width:34px;height:34px;border-radius:10px}
+  #shortcuts-btn{display:none}
+  .top-actions #top-plan{padding:4px 9px;font-size:11.5px;max-width:84px}
+}
+@media(max-width:420px){#copy-chat-btn{display:none}}   /* the copy button under each reply still works */
