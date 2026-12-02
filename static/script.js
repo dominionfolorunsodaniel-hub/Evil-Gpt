@@ -382,7 +382,8 @@ function voiceLeft(d) { return d.totalChars; }
 async function loadVoice() {
   try {
     const d = await api("/api/voice/overview"); window.__voiceMeta = d;
-    $("voice-off").classList.toggle("hidden", d.enabled); $("voice-pitch").closest("label").classList.toggle("hidden", d.engine === "piper"); $("voice-pause-box").classList.toggle("hidden", d.engine !== "piper");
+    $("voice-off").classList.toggle("hidden", d.enabled); $("voice-pitch").closest("label").classList.toggle("hidden", d.engine === "piper"); $("voice-pause-box").classList.toggle("hidden", d.engine !== "piper"); document.querySelectorAll(".piper-only").forEach((el) => el.classList.toggle("hidden", d.engine !== "piper"));
+    $("voice-format").classList.toggle("hidden", !(d.formats || []).includes("mp3") || d.engine !== "piper"); $("voice-multi").closest("label").classList.toggle("hidden", d.engine !== "piper");
     $("voice-stats").innerHTML = `<div class="stat"><b>${fmtN(d.totalChars)}</b><small>characters left</small></div><div class="stat"><b>${esc(d.plan.name)}</b><small>${d.planExpiresAt ? "until " + fmtD(d.planExpiresAt) : "plan"}</small></div><div class="stat"><b>${fmtN(d.freeLeft)}</b><small>free this month</small></div>`;
     $("voice-plan-note").textContent = `Free: ${fmtN(d.plans[0].chars)} characters a month. Plans last 30 days. Need a little extra? A top-up of ${fmtN(d.pack.chars)} characters is ₦${fmtN(d.pack.priceNgn)} and never expires.`;
     $("voice-plans").innerHTML = d.plans.map((p) => `<tr><td><b>${esc(p.name)}</b>${p.commercial ? ' <span class="pill">commercial use</span>' : ""}</td><td>${p.priceNgn ? "₦" + fmtN(p.priceNgn) : "Free"}</td><td>${fmtN(p.chars)}</td><td>${p.voices}</td><td>${p.customVoices || "-"}</td><td>${p.priceNgn && p.key !== d.plan.key ? `<button type="button" class="chip" data-vplan="${esc(p.key)}">Choose</button>` : (p.key === d.plan.key ? '<span class="muted tiny">Current</span>' : "")}</td></tr>`).join("") +
@@ -398,6 +399,60 @@ async function loadVoice() {
     voiceCount();
   } catch (e) { toast(e.message, "error"); }
 }
+
+// ---- batch 45: cost/length preview, two-voice scripts, subtitles, sharing ----
+let voiceCheckTimer = null, voiceLast = null;
+const secsText = (s) => (s < 60 ? `${Math.max(1, Math.round(s))} seconds` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} sec`);
+function voiceCheckSoon() { clearTimeout(voiceCheckTimer); voiceCheckTimer = setTimeout(voiceCheck, 600); }
+function voiceOptions() {
+  return { speed: Number($("voice-speed").value), pitch: Number($("voice-pitch").value), pause: Number($("voice-pause").value), comma: Number($("voice-comma").value), style: Number($("voice-style").value),
+    multi: $("voice-multi").checked, format: $("voice-format").classList.contains("hidden") ? "wav" : $("voice-format").value };
+}
+function voiceCast() { const c = {}; document.querySelectorAll("#voice-cast select[data-speaker]").forEach((s) => { if (s.value) c[s.dataset.speaker] = s.value; }); return c; }
+function voiceBody(job) { const o = voiceOptions(); return { text: $("voice-text").value, voice: $("voice-pick").value, ...o, cast: o.multi ? voiceCast() : undefined, job }; }
+async function voiceCheck() {
+  const text = $("voice-text").value, est = $("voice-estimate"), tip = $("voice-tip"); if (!est) return;
+  if (!text.trim()) { est.textContent = ""; tip.classList.add("hidden"); renderCast([]); return; }
+  try {
+    const o = voiceOptions(), d = await post("/api/voice/check", { text, voice: $("voice-pick").value, speed: o.speed, pause: o.pause, comma: o.comma, multi: o.multi });
+    const left = (window.__voiceMeta || {}).totalChars; let msg = `About ${secsText(d.seconds)} long · uses ${fmtN(d.chars)} characters`;
+    if (typeof left === "number") msg += d.chars > left ? ` · you only have ${fmtN(left)} left` : ` · you have ${fmtN(left)} left`;
+    est.textContent = msg;
+    const warn = d.blocked ? d.blockedMessage : d.tooLong ? "This is longer than one clip allows. Split it into two." : d.tip;
+    tip.textContent = warn || ""; tip.classList.toggle("hidden", !warn);
+    renderCast(o.multi ? d.speakers : []);
+  } catch (e) { /* the preview is a bonus: never bother the person with its errors */ }
+}
+function renderCast(names) {
+  const box = $("voice-cast"); if (!box) return;
+  if (!names.length) { box.classList.add("hidden"); box.innerHTML = ""; return; }
+  const all = (window.__voiceList || []).filter((x) => !x.locked), main = all.find((x) => x.id === $("voice-pick").value), same = all.filter((x) => !main || x.lang === main.lang);
+  const prev = window.__cast || {}, used = [];
+  box.innerHTML = names.map((n, i) => {
+    let pick = prev[n]; if (!pick || !all.some((x) => x.id === pick)) pick = (i === 0 && main ? main.id : (same.find((x) => !used.includes(x.id) && (!main || x.gender !== main.gender || i > 1)) || same.find((x) => !used.includes(x.id)) || same[0] || {}).id);
+    used.push(pick);
+    return `<label class="tiny" style="display:flex;gap:8px;align-items:center"><b style="min-width:80px">${esc(n)}</b><select class="input" data-speaker="${esc(n)}" style="margin:0;flex:1">${same.map((x) => `<option value="${esc(x.id)}"${x.id === pick ? " selected" : ""}>${x.recommended ? "⭐ " : ""}${esc(x.label || x.id)} (${esc(x.lang)}${x.gender && x.gender !== "Neutral" ? ", " + esc(x.gender) : ""})</option>`).join("")}</select></label>`;
+  }).join("");
+  box.classList.remove("hidden"); box.style.display = "grid";
+}
+function buildSrt(text, tl) {
+  const f = (s) => { const ms = Math.round(s * 1000), p = (n, w = 2) => String(n).padStart(w, "0"); return `${p(Math.floor(ms / 3600000))}:${p(Math.floor((ms % 3600000) / 60000))}:${p(Math.floor((ms % 60000) / 1000))},${p(ms % 1000, 3)}`; };
+  const rows = tl.map((x) => ({ line: text.slice(x[0], x[1]).replace(/\[\s*pause[^\]]*\]/gi, " ").replace(/\s+/g, " ").trim(), a: x[2], b: x[3] })).filter((r) => r.line);
+  return rows.map((r, i) => `${i + 1}\n${f(r.a)} --> ${f(r.b)}\n${r.line}\n`).join("\n");
+}
+function saveTextFile(name, content, type) { const u = URL.createObjectURL(new Blob([content], { type })), a = document.createElement("a"); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); }
+async function shareVoice() {
+  if (!voiceLast) return; const ext = voiceLast.blob.type.includes("wav") ? "wav" : "mp3", file = new File([voiceLast.blob], "vyra-voice." + ext, { type: voiceLast.blob.type });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: "Voice made with Vyra AI" }); return; }
+  } catch (e) { if (e && e.name === "AbortError") return; }
+  $("voice-dl").click(); toast("Sharing isn't available in this browser, so the audio was downloaded. Attach it in WhatsApp.");
+}
+async function loadVoiceHealth() {
+  const box = $("voice-health"); box.textContent = "Checking...";
+  try { const d = await api("/api/admin/voice/health"); box.innerHTML = `<div class="${d.allOk ? "" : "bad"}" style="margin-bottom:6px"><b>${d.allOk ? "All good" : "Needs attention"}</b></div>` + d.checks.map((c) => `<div class="board-row"><span>${c.ok ? "✅" : "⚠️"} <b>${esc(c.name)}</b></span><span class="muted">${esc(c.detail)}</span></div>`).join(""); }
+  catch (e) { box.textContent = e.message; }
+}
 // favorites, search and language filter (all stored on this device)
 const voiceFavs = () => { try { return JSON.parse(localStorage.getItem("vyra-voice-favs:" + userKey()) || "[]"); } catch (e) { return []; } };
 const saveVoiceFavs = (a) => { try { localStorage.setItem("vyra-voice-favs:" + userKey(), JSON.stringify(a.slice(0, 60))); } catch (e) {} };
@@ -405,11 +460,13 @@ function renderVoiceOptions() {
   const all = window.__voiceList || [], keep = $("voice-pick").value, q = ($("voice-search").value || "").trim().toLowerCase(), lang = $("voice-lang").value, favOnly = $("voice-favonly").checked, favs = voiceFavs();
   const langs = [...new Set(all.map((x) => x.lang))].sort(), cur = $("voice-lang").value;
   $("voice-lang").innerHTML = `<option value="">All languages</option>` + langs.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join(""); $("voice-lang").value = langs.includes(cur) ? cur : "";
-  let list = all.filter((x) => (!lang || x.lang === lang) && (!favOnly || favs.includes(x.id)) && (!q || (x.label || x.id).toLowerCase().includes(q) || x.lang.toLowerCase().includes(q)));
+  const cats = ((window.__voiceMeta || {}).categories || []).filter((c) => all.some((x) => (x.tags || []).includes(c.key))), catNow = window.__voiceCat || "";
+  $("voice-cats").innerHTML = cats.length ? [{ key: "", label: "All" }, ...cats].map((c) => `<button type="button" class="chip${c.key === catNow ? " on" : ""}" data-vcat="${esc(c.key)}">${c.key === "recommended" ? "&#11088; " : ""}${esc(c.label)}</button>`).join("") : "";
+  let list = all.filter((x) => (!catNow || (x.tags || []).includes(catNow)) && (!lang || x.lang === lang) && (!favOnly || favs.includes(x.id)) && (!q || (x.label || x.id).toLowerCase().includes(q) || x.lang.toLowerCase().includes(q)));
   list = [...list.filter((x) => favs.includes(x.id)), ...list.filter((x) => !favs.includes(x.id))];
-  $("voice-pick").innerHTML = list.length ? list.map((x) => `<option value="${esc(x.id)}"${x.locked ? " disabled" : ""}>${favs.includes(x.id) ? "★ " : ""}${x.locked ? "🔒 " : ""}${esc(x.label || x.id)} (${esc(x.lang)}${x.gender && x.gender !== "Neutral" ? ", " + esc(x.gender) : ""})</option>`).join("") : `<option value="">No voices match</option>`;
+  $("voice-pick").innerHTML = list.length ? list.map((x) => `<option value="${esc(x.id)}"${x.locked ? " disabled" : ""}>${favs.includes(x.id) ? "★ " : ""}${x.recommended ? "⭐ " : ""}${x.locked ? "🔒 " : ""}${esc(x.label || x.id)} (${esc(x.lang)}${x.gender && x.gender !== "Neutral" ? ", " + esc(x.gender) : ""})</option>`).join("") : `<option value="">No voices match</option>`;
   if (keep && list.some((x) => x.id === keep)) $("voice-pick").value = keep;
-  updateFavButton();
+  updateFavButton(); voiceCheckSoon();
 }
 function updateFavButton() { const on = voiceFavs().includes($("voice-pick").value); $("voice-fav").innerHTML = on ? "&#9733;" : "&#9734;"; $("voice-fav").setAttribute("aria-label", on ? "Remove from favorites" : "Add to favorites"); }
 // ready-made scripts
@@ -418,6 +475,11 @@ const VOICE_TEMPLATES = {
   church: "Good morning, beloved. A warm welcome to our service. Please remember our midweek meeting holds on Wednesday at five thirty in the evening. Come with a friend, and come expectant.",
   yt: "Hey everyone, welcome back to the channel. In today's video, I'm going to show you something you will want to try right away. Stay until the end, and don't forget to subscribe.",
   school: "Dear parents and guardians, please note that school resumes on Monday at eight o'clock in the morning. All students should come in complete uniform. Thank you for your support.",
+  pod: "Welcome to the show, where we talk about the ideas, the people and the stories shaping our world. [pause 1s] I'm your host, and today's episode is a special one. Sit back, relax, and let's get started.",
+  product: "Meet the all new smart bottle. It keeps your drinks cold for twenty four hours, and hot for twelve. Made from strong, safe steel, and it fits every bag. Get yours today for only ₦15,000, with free delivery within Lagos. Order now.",
+  bday: "Happy birthday! [pause 1s] Today is all about you. I'm so grateful for your kindness, your laughter, and the way you make everyone feel special. May this new year bring you good health, joy and everything your heart desires. Enjoy your day!",
+  event: "You are warmly invited to our annual family get together. It holds on Saturday, the 14th of December, at 3:30 pm, at the community hall. There will be food, music and lots of fun. Please confirm your attendance by calling 08031234567. We can't wait to see you.",
+  talk: "Ada: Good morning Tunde, did you hear about the new shop that opened on our street?\nTunde: Yes! I passed by yesterday. They sell everything, and the prices are fair.\nAda: [pause 1s] Then let's go together this weekend.\nTunde: Perfect. See you on Saturday at ten.",
   greet: "Hello, you have reached us, but we are unable to take your call right now. Please leave your name, your number and a short message, and we will get back to you as soon as possible. Thank you.",
 };
 // recent clips kept in this browser (IndexedDB), never on the server
@@ -454,36 +516,53 @@ async function voicePreview() {
 }
 function voiceCount() { const n = $("voice-text").value.length, m = (window.__voiceMeta || {}).maxText || 4500; $("voice-count").textContent = `${fmtN(n)} / ${fmtN(m)} characters`; }
 document.addEventListener("input", (ev) => {
-  if (ev.target.id === "voice-text") voiceCount();
+  if (ev.target.id === "voice-text") { voiceCount(); voiceCheckSoon(); }
+  if (["voice-speed", "voice-pause", "voice-comma"].includes(ev.target.id)) voiceCheckSoon();
+  if (ev.target.id === "voice-comma") $("voice-comma-v").textContent = Number(ev.target.value).toFixed(1) + "s";
+  if (ev.target.id === "voice-style") { const v = Number(ev.target.value); $("voice-style-v").textContent = v < 0.35 ? "Steady" : v > 0.65 ? "Expressive" : "Natural"; }
   if (ev.target.id === "voice-search") renderVoiceOptions();
   if (ev.target.id === "voice-pause") $("voice-pause-v").textContent = Number(ev.target.value).toFixed(1) + "s";
   if (ev.target.id === "voice-speed") $("voice-speed-v").textContent = Number(ev.target.value).toFixed(2).replace(/0$/, "") + "x";
   if (ev.target.id === "voice-pitch") $("voice-pitch-v").textContent = ev.target.value;
 });
 document.addEventListener("change", (ev) => {
-  if (ev.target.id === "voice-pick") { updateFavButton(); voicePreview(); }
+  if (ev.target.id === "voice-pick") { updateFavButton(); voicePreview(); voiceCheckSoon(); }
+  if (ev.target.id === "voice-multi") { window.__cast = {}; voiceCheck(); }
+  if (ev.target.dataset && ev.target.dataset.speaker) { window.__cast = Object.assign(window.__cast || {}, { [ev.target.dataset.speaker]: ev.target.value }); }
   if (ev.target.id === "voice-lang" || ev.target.id === "voice-favonly") renderVoiceOptions();
 });
 document.addEventListener("click", async (ev) => {
-  const t = ev.target.closest("#voice-preview,#voice-fav,[data-tpl],[data-clipdel],#voice-go,[data-vplan],[data-vpack],[data-vo],[data-vproof]"); if (!t) return;
+  const t = ev.target.closest("#voice-preview,#voice-fav,[data-tpl],[data-clipdel],#voice-go,#voice-share,#voice-srt,#voice-health-btn,[data-vcat],[data-vplan],[data-vpack],[data-vo],[data-vproof]"); if (!t) return;
   try {
     if (t.id === "voice-preview") { voicePreview(); return; }
     if (t.id === "voice-fav") { const id = $("voice-pick").value; if (!id) return; const f = voiceFavs(), i = f.indexOf(id); if (i >= 0) f.splice(i, 1); else f.unshift(id); saveVoiceFavs(f); renderVoiceOptions(); return; }
-    if (t.dataset.tpl) { $("voice-text").value = VOICE_TEMPLATES[t.dataset.tpl] || ""; voiceCount(); return; }
+    if (t.dataset.tpl) { $("voice-text").value = VOICE_TEMPLATES[t.dataset.tpl] || ""; if (t.dataset.tpl === "talk") { $("voice-multi").checked = true; window.__cast = {}; } voiceCount(); voiceCheck(); return; }
+    if (t.dataset.vcat !== undefined && t.hasAttribute("data-vcat")) { window.__voiceCat = t.dataset.vcat; renderVoiceOptions(); return; }
+    if (t.id === "voice-share") { shareVoice(); return; }
+    if (t.id === "voice-srt") { if (voiceLast && voiceLast.timeline.length) saveTextFile("vyra-subtitles.srt", buildSrt(voiceLast.text, voiceLast.timeline), "text/plain"); return; }
+    if (t.id === "voice-health-btn") { loadVoiceHealth(); return; }
     if (t.dataset.clipdel) { try { const db = await clipDb(); db.transaction("clips", "readwrite").objectStore("clips").delete(Number(t.dataset.clipdel)); } catch (e) {} setTimeout(renderRecent, 150); return; }
     if (t.id === "voice-go") {
       setBtn(t, true, "Generating..."); $("voice-msg").textContent = "";
       try {
-        const res = await fetch("/api/voice/generate", { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "vyra", "Content-Type": "application/json" },
-          body: JSON.stringify({ text: $("voice-text").value, voice: $("voice-pick").value, speed: Number($("voice-speed").value), pitch: Number($("voice-pitch").value), pause: Number($("voice-pause").value) }) });
+        const job = Math.random().toString(36).slice(2, 12) + Date.now().toString(36); let res = null;
+        for (let attempt = 0; attempt < 3; attempt++) { // when the server is busy, wait a few seconds and try again by itself (nothing is charged while waiting)
+          res = await fetch("/api/voice/generate", { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "vyra", "Content-Type": "application/json" }, body: JSON.stringify(voiceBody(job)) });
+          if (res.status !== 503 || attempt === 2) break;
+          const peek = await res.clone().json().catch(() => ({})); if (peek.code !== "voice_busy") break;
+          $("voice-msg").textContent = `Lots of people are making voices. Trying again in a few seconds (${attempt + 1} of 2)...`; await new Promise((r) => setTimeout(r, 8000));
+        }
         if (!res.ok) {
           const isJson = (res.headers.get("content-type") || "").includes("json"), e = isJson ? await res.json().catch(() => ({})) : {};
           if (e.error) throw new Error(e.error);
           throw new Error(res.status === 403 || res.status === 429 ? "A security check blocked this request, not the voice engine. Refresh the page, complete the check if it shows, then try again." : "The server was busy or restarting. Wait a minute and try again. Your characters were not used.");
         }
         const blob = await res.blob(); if (voiceUrl) URL.revokeObjectURL(voiceUrl); voiceUrl = URL.createObjectURL(blob);
+        let timeline = []; try { timeline = JSON.parse(res.headers.get("X-Voice-Timeline") || "[]"); } catch (e) {}
+        voiceLast = { blob, text: $("voice-text").value, timeline }; $("voice-srt").classList.toggle("hidden", !timeline.length);
         $("voice-audio").src = voiceUrl; $("voice-dl").href = voiceUrl; $("voice-dl").download = "vyra-voice." + (blob.type.includes("wav") ? "wav" : "mp3"); $("voice-result").classList.remove("hidden"); $("voice-audio").play().catch(() => {});
-        clipSave(blob, $("voice-text").value, $("voice-pick").value).then(renderRecent); $("voice-msg").textContent = `Used ${fmtN(res.headers.get("X-Voice-Chars"))} characters.`; loadVoice();
+        const secs = Number(res.headers.get("X-Voice-Seconds") || 0);
+        clipSave(blob, $("voice-text").value, $("voice-pick").value).then(renderRecent); $("voice-msg").textContent = `Used ${fmtN(res.headers.get("X-Voice-Chars"))} characters${secs ? " · " + secsText(secs) : ""}.`; loadVoice();
       } finally { setBtn(t, false, "Generate voice"); }
     } else if (t.dataset.vplan || t.dataset.vpack) { voicePayModal(t.dataset.vpack ? { kind: "pack" } : { kind: "plan", plan: t.dataset.vplan });
     } else if (t.dataset.vproof) {

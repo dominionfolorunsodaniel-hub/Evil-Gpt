@@ -608,3 +608,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .suggest button>span{display:inline}
 .suggest button{white-space:normal;text-align:left}
 @media(max-width:600px){.suggest{gap:8px;padding:0 4px}.suggest button{padding:9px 13px}.suggest button strong{font-size:13px}}
+
+/* ---- batch 45: voice category chips and tidy voice controls ---- */
+.chip.on{background:var(--brand);color:var(--brand-ink);border-color:var(--brand)}
+#voice-cats .chip{padding:5px 11px}
+#voice-cast select{min-width:0}
+@media(max-width:600px){label.field>span:has(#voice-pick){flex-wrap:wrap}#voice-pick{flex:1 1 100%!important;min-width:0}}   /* full-width voice name on phones; Hear it and the star sit underneath */
