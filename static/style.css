@@ -625,3 +625,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .chip.bad{background:#dc262622;border-color:#dc2626;color:inherit}
 .dq .chip[disabled]{opacity:1;cursor:default}
 @media(max-width:420px){.composer .icon-btn{width:34px;height:34px}}
+
+/* ---- batch 45 part 7: what the AI is doing ---- */
+.steps{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.steps ul{list-style:none;margin:4px 0 0;padding:0}
+.steps li{padding:2px 0 2px 20px;position:relative}
+.steps li:before{content:"";position:absolute;left:4px;top:8px;width:8px;height:8px;border-radius:50%;background:#16a34a}
+.steps li.now:before{background:var(--brand,#6d4aff);animation:stp 1s infinite}
+@keyframes stp{50%{opacity:.25}}
+.steps summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px}
+.steps summary::-webkit-details-marker{display:none}

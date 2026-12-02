@@ -729,6 +729,24 @@ function renderMessages() {
   $("welcome").classList.toggle("hidden", S.msgs.length > 0);
   $("copy-chat-btn").classList.toggle("hidden", S.msgs.length === 0); updatePinsBtn();
 }
+// ---- what the AI is doing (real steps sent by the server) + device detection ----
+function deviceInfo() {
+  const ua = navigator.userAgent || "", touch = (navigator.maxTouchPoints || 0) > 1, mac = /Macintosh/.test(ua);
+  const os = /iPhone|iPad|iPod/.test(ua) || (mac && touch) ? "iOS" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : mac ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+  const tablet = /iPad/.test(ua) || (mac && touch) || (/Android/.test(ua) && !/Mobile/.test(ua)), phone = /iPhone|iPod/.test(ua) || (/Android/.test(ua) && /Mobile/.test(ua));
+  return { kind: tablet ? "tablet" : phone ? "phone" : "computer", os };
+}
+function showStep(m, text) {
+  if (!m.el) return; let box = m.stepsEl;
+  if (!box) { box = m.stepsEl = document.createElement("div"); box.className = "steps"; m.el.querySelector(".msg-body").insertAdjacentElement("beforebegin", box); }
+  box.querySelectorAll("li.now").forEach((li) => { li.className = "done"; });
+  if (!box.querySelector("ul")) box.innerHTML = "<ul></ul>";
+  const li = document.createElement("li"); li.className = "now"; li.textContent = text; box.querySelector("ul").appendChild(li);
+}
+function finishSteps(m) {
+  m.stepsDone = true; const box = m.stepsEl; if (!box) return; const items = [...box.querySelectorAll("li")].map((li) => li.textContent);
+  box.innerHTML = `<details><summary>${ico("check", "sm")} What I did (${items.length} steps)</summary><ul>${items.map((t) => `<li class="done">${esc(t)}</li>`).join("")}</ul></details>`;
+}
 function refreshActions() { S.msgs.forEach((m) => { if (m.pending || !m.el) return; const old = m.el.querySelector(".msg-actions"); if (old) old.remove(); m.el.insertAdjacentHTML("beforeend", msgActions(m)); }); }
 function newChat(keepProject) {
   if (S.busy && S.abort) S.abort.abort();
@@ -808,7 +826,7 @@ async function send(text, opts = {}) {
   const paint = () => { raf = 0; const stick = nearBottom(); body.innerHTML = md(ai.content); if (stick) toBottom(); };
   try {
     const res = await fetch("/ask/stream", { method: "POST", credentials: "same-origin", signal: ctrl.signal, headers: { "Content-Type": "application/json", "X-Requested-With": "vyra" },
-      body: JSON.stringify({ rid: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)), question: text, conversationId: S.conv, persona: $("persona-select").value, language: $("lang-select").value, modelType: opts.modelType || (opts.improve ? "deep" : S.mode), improve: !!opts.improve, temperature: $("temp-slider").value, truncateFromId, fileText, length: opts.length || S.length, tone: S.tone, eli5: S.eli5, projectId: S.projectId, useMemory: S.memoryOn, styleId: S.styleId || null }) });
+      body: JSON.stringify({ rid: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)), question: text, conversationId: S.conv, persona: $("persona-select").value, language: $("lang-select").value, modelType: opts.modelType || (opts.improve ? "deep" : S.mode), improve: !!opts.improve, device: deviceInfo(), temperature: $("temp-slider").value, truncateFromId, fileText, length: opts.length || S.length, tone: S.tone, eli5: S.eli5, projectId: S.projectId, useMemory: S.memoryOn, styleId: S.styleId || null }) });
     if (!res.ok) { const d = await res.json().catch(() => ({})); const err = new Error(d.error || "Something went wrong. Please try again."); err.data = d; throw err; }
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "";
     while (true) {
@@ -819,7 +837,8 @@ async function send(text, opts = {}) {
         const raw = buf.slice(0, i); buf = buf.slice(i + 2); if (!raw.startsWith("data: ")) continue;
         let ev; try { ev = JSON.parse(raw.slice(6)); } catch (_) { continue; }
         if (ev.start) { S.conv = ev.start; rememberConv(ev.start); }
-        if (ev.t) { started = true; ai.content += ev.t; if (!raf) raf = requestAnimationFrame(paint); }
+        if (ev.step) showStep(ai, ev.step);
+        if (ev.t) { started = true; if (ai.stepsEl && !ai.stepsDone) finishSteps(ai); ai.content += ev.t; if (!raf) raf = requestAnimationFrame(paint); }
         if (ev.notice) { body.insertAdjacentHTML("beforebegin", `<div class="notice-line">${esc(ev.notice)}</div>`); }
         if (ev.error) failed = ev.error;
         if (ev.done) { ai.id = ev.messageId; userMsg.id = ev.userMessageId; ai.truncated = !!ev.truncated; }
@@ -830,7 +849,7 @@ async function send(text, opts = {}) {
     else { failed = e.message; if (e.data && e.data.code === "chat_full") chatFull = true; if (e.data && e.data.limitReached) { toast(e.message); refreshMe(); } }
   }
   if (!started && !failed && !ctrl.signal.aborted) failed = "The connection closed before the AI answered. Please try again.";
-  clearTimeout(idle); cancelAnimationFrame(raf); delete ai.pending; setBusy(false); S.abort = null;
+  clearTimeout(idle); cancelAnimationFrame(raf); if (ai.stepsEl && !ai.stepsDone) finishSteps(ai); delete ai.pending; setBusy(false); S.abort = null;
   if (failed && !started) {
     if (wasNew) S.conv = null; // the server removes an empty chat whose first answer failed
     S.msgs = S.msgs.slice(0, -1); renderMessages();
