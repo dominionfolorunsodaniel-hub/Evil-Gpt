@@ -117,3 +117,22 @@ BATCH 45, PART 4: starter buttons, greeting, and prices in the person's own curr
 - Message-limit bar: already existed (sidebar meter, ring, and a "messages left, resets in ..." label), so nothing was added.
 - Honest limits: a Nigerian travelling or using a VPN in another timezone will see dollars until they switch with the currency drop-down on the plans page. Timezones are a good clue, not proof. Not tested on a real iPhone or a real server.
 - Files: app.py, static/script.js, static/style.css, tests/test_batch45.py. Suite: 166 passed.
+
+
+BATCH 45, PART 5: Voice Studio page upgrades and the admin health check
+You can now SEE and USE the Part 1 engine features from the page.
+- More ready-made scripts: Podcast intro, Product description, Birthday message, Event invite, and "Two voices" (a sample Ada/Tunde chat that switches on the multi-voice option). The product, birthday and event scripts show off naira, times, dates and phone numbers being read naturally, and the podcast and birthday ones use [pause 1s].
+- Voice list: a star (Recommended) badge and filter chips: All, Recommended, Female, Male, Deep, Young, News reader, Storyteller. Free plan people get the best voices first, because the list is ordered with Recommended on top.
+- Live preview under the text box: "About 14 seconds long, uses 232 characters, you have 2,800 left" (free, nothing is spent), plus a warning if the text looks like a different language from the voice, if it is too long, or if the script would be refused.
+- "Tips for a better voice" box explaining [pause 2s], numbers and naira, "Ada: Hello" lines, and fixing name pronunciation.
+- "Different voice for each name": when switched on, a voice picker appears for every name found in the text.
+- New sliders: Pause after commas, and Voice style (Steady / Natural / Expressive; the middle leaves each voice exactly as made).
+- Format picker (WAV / MP3 / WhatsApp small) appears ONLY if the server reports MP3 is installed.
+- "Share (WhatsApp)" button: opens the phone's share sheet with the audio file; on browsers that cannot share files it downloads the audio and tells the person to attach it in WhatsApp. WhatsApp plays MP3 and many WAV files as attachments, but only an MP3 is likely to play as a normal voice-style message.
+- "Download subtitles (.srt)" button after each clip, with timings matching the clip (made from the timeline the server sends).
+- When the server is busy, the page waits 8 seconds and retries by itself up to 2 times, and nothing is charged while waiting.
+- Admin: "Check voice health" button in the Voice Studio admin card (admin only): Piper installed and version, voices downloaded, voice list, free memory, MP3 on or off, and the waiting line. File: app.py (/api/admin/voice/health).
+- Checked: page logic in a 360 px preview with sample voices (no sideways overflow, no script errors), the subtitle builder in Node against the server's version, and 171 automated tests (all pass).
+- NOT checked: real voices and real MP3, a real iPhone or Android share sheet, and the live health numbers on Render (the memory figure is read from the server itself, so the first real reading will tell).
+- On phones the voice dropdown now gets its own full-width row so voice names are readable.
+- Files: app.py, static/script.js, static/style.css, templates/index.html, tests/test_batch45.py, docs/changelog/BATCH44_CHANGES.txt.
