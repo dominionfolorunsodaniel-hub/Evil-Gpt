@@ -198,10 +198,15 @@ async function enterApp() {
     } catch (e) { toast(e.message, "error"); }
   }
 }
+function friendlyName(username) { // "COLDGPT" -> "Coldgpt", "ada_obi99" -> "Ada": a username is not always a nice thing to greet
+  const part = String(username || "").split(/[^A-Za-z\u00C0-\u024F]+/).filter(Boolean)[0] || String(username || "there");
+  return part.charAt(0).toUpperCase() + part.slice(1).toLowerCase();
+}
 function setGreeting() {
   const h = new Date().getHours(); const g = h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
-  $("greeting").textContent = `${g}, ${S.user.username}`;
-  $("welcome").querySelector(".sub").textContent = "What are we creating today?";
+  $("greeting").textContent = `${g}, ${friendlyName(S.user.username)}`;
+  const ideas = ["What are we creating today?", "What can I help you with?", "Ready when you are. What's on your mind?", "Ask me anything, big or small.", "Let's make something great today.", "What shall we work on?", "Got a question? Let's figure it out."];
+  $("welcome").querySelector(".sub").textContent = ideas[new Date().getDay() % ideas.length];
 }
 const TOP = ["business", "enterprise", "infinity"];
 function applyMsgLimit() { const el = $("message-input"); if (el && S.user && S.user.maxChars) el.maxLength = S.user.maxChars; }
@@ -265,6 +270,15 @@ async function refreshMe() {
   $("usage-meter").classList.toggle("warn", low); $("usage-meter").firstElementChild.style.width = (us.trial ? 100 : Math.min(100, (us.used / us.limit) * 100)) + "%";
   $("usage-sub").textContent = u.planExpiresAt ? `Your ${S.plans[u.paidPlan]?.name || ""} plan runs until ${fmtDate(u.planExpiresAt)}.` : (u.trial ? "Your trial gives you full access. After it ends you move to the Free plan." : "Check in every day for bonus messages.");
   updateBillingBits(d); updateRelaunch(d);
+  detectLocationOnce();
+}
+async function detectLocationOnce() { // first visit only: choose the price currency from the phone's timezone; never overrides the person's own choice
+  const u = S.user; if (!u || u.isAdmin || u.locationSet || S._locTried) return; S._locTried = true;
+  try {
+    const tz = (Intl.DateTimeFormat().resolvedOptions() || {}).timeZone || "";
+    const d = await post("/api/preferences/detect", { timezone: tz });
+    if (d && d.applied) { u.locationSet = true; u.currency = d.currency; u.country = d.country; if ($("plans-grid") && !$("plans-grid").closest(".hidden")) renderPlans(); }
+  } catch (e) { /* silent: the default prices still work */ }
 }
 async function loadPersonas() {
   const d = await api("/api/personas"); S.personas = d.personas;

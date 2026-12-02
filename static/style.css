@@ -603,3 +603,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
   .top-actions #top-plan{padding:4px 9px;font-size:11.5px;max-width:84px}
 }
 @media(max-width:420px){#copy-chat-btn{display:none}}   /* the copy button under each reply still works */
+
+/* ---- batch 45: starter buttons show their words again (an older rule hid them), friendlier layout ---- */
+.suggest button>span{display:inline}
+.suggest button{white-space:normal;text-align:left}
+@media(max-width:600px){.suggest{gap:8px;padding:0 4px}.suggest button{padding:9px 13px}.suggest button strong{font-size:13px}}
