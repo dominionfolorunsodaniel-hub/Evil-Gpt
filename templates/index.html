@@ -151,6 +151,7 @@
         <div class="composer-col">
           <div class="tools">
             <div class="seg" role="group" aria-label="Thinking mode">
+              <button type="button" id="mode-auto" aria-pressed="false" title="Picks Fast or Deep for you"><svg class="ico sm"><use href="#i-badge"/></svg>Auto</button>
               <button type="button" id="mode-fast" aria-pressed="false"><svg class="ico sm"><use href="#i-zap"/></svg>Fast</button>
               <button type="button" id="mode-balanced" aria-pressed="false"><svg class="ico sm"><use href="#i-star"/></svg>Balanced</button>
               <button type="button" id="mode-deep" class="on" aria-pressed="true"><svg class="ico sm"><use href="#i-cpu"/></svg>Deep</button>
@@ -160,6 +161,7 @@
           <form id="chat-form" class="composer">
             <button type="button" id="attach-btn" class="icon-btn" aria-label="Attach a PDF, Word or Excel file" title="Attach a PDF, Word or Excel file"><svg class="ico"><use href="#i-paperclip"/></svg></button>
             <input type="file" id="file-input" class="hidden">
+            <button type="button" id="prompts-btn" class="icon-btn" aria-label="My prompts" title="My prompts"><svg class="ico"><use href="#i-star"/></svg></button>
             <button type="button" id="mic-btn" class="icon-btn hidden" aria-label="Speak your message" title="Speak your message"><svg class="ico"><use href="#i-mic"/></svg></button>
             <textarea id="message-input" rows="1" placeholder="Message {{ brand }}" aria-label="Message" maxlength="8000"></textarea>
             <button class="send" id="send-btn" type="submit" aria-label="Send">
