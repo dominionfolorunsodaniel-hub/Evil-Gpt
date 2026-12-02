@@ -207,6 +207,7 @@ function setGreeting() {
   $("greeting").textContent = `${g}, ${friendlyName(S.user.username)}`;
   const ideas = ["What are we creating today?", "What can I help you with?", "Ready when you are. What's on your mind?", "Ask me anything, big or small.", "Let's make something great today.", "What shall we work on?", "Got a question? Let's figure it out."];
   $("welcome").querySelector(".sub").textContent = ideas[new Date().getDay() % ideas.length];
+  try { renderDaily(); } catch (e) {}
 }
 const TOP = ["business", "enterprise", "infinity"];
 function applyMsgLimit() { const el = $("message-input"); if (el && S.user && S.user.maxChars) el.maxLength = S.user.maxChars; }
@@ -681,12 +682,12 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); showPage("chat"); $("search-chats").focus(); }
   else if (e.key === "?" && !typing) $("shortcuts-btn").click();
 });
-const MODES = ["fast", "balanced", "deep"];
+const MODES = ["auto", "fast", "balanced", "deep"];
 function setMode(m) {
   S.mode = m; store.set("vyra-mode", m);
   MODES.forEach((k) => { const b = $("mode-" + k); b.classList.toggle("on", m === k); b.setAttribute("aria-pressed", m === k); });
 }
-MODES.forEach((k) => ($("mode-" + k).onclick = () => setMode(k))); setMode(MODES.includes(S.mode) ? S.mode : "deep");
+MODES.forEach((k) => ($("mode-" + k).onclick = () => setMode(k))); setMode(MODES.includes(S.mode) ? S.mode : "auto");
 
 /* tune reply: length / tone / ELI5, persisted locally */
 $("tune-btn").onclick = () => {
@@ -706,9 +707,9 @@ $("tune-btn").onclick = () => {
 function msgActions(m) {
   if (m.role === "user") return `<div class="msg-actions"><button type="button" data-act="edit" aria-label="Edit and resend" title="Edit and resend">${ico("edit", "sm")}</button><button type="button" data-act="copy" aria-label="Copy" title="Copy">${ico("copy", "sm")}</button></div>`;
   const last = S.msgs.filter((x) => x.role === "assistant").slice(-1)[0] === m;
-  return `<div class="msg-actions">${last && m.truncated ? `<button type="button" data-act="continue" class="chip" aria-label="Continue" title="The reply got cut off">${ico("arrow-up", "sm")}Continue</button>` : ""}<button type="button" data-act="copy" aria-label="Copy" title="Copy">${ico("copy", "sm")}</button><button type="button" data-act="download" aria-label="Download answer as text" title="Download answer">${ico("download", "sm")}</button><button type="button" data-act="zip" aria-label="Download answer as ZIP" title="Download answer as ZIP">${ico("archive", "sm")}</button><button type="button" data-act="speak" aria-label="Read aloud" title="Read aloud">${ico("volume", "sm")}</button><button type="button" data-act="branch" aria-label="Branch chat from here" title="Branch chat from here">${ico("plus", "sm")}</button><button type="button" data-act="pin" class="${m.pinned ? "on" : ""}" aria-label="${m.pinned ? "Unpin message" : "Pin message"}" title="${m.pinned ? "Unpin" : "Pin"}">${ico("pin", "sm")}</button><button type="button" data-act="note" aria-label="Save as note" title="Save as note">${ico("book", "sm")}</button><button type="button" data-act="report" aria-label="Report this answer" title="Report this answer">${ico("shield", "sm")}</button>${last ? `<button type="button" data-act="shorter" class="chip">Shorter</button><button type="button" data-act="longer" class="chip">Longer</button>` : ""}${last ? `<button type="button" data-act="regen" aria-label="Regenerate" title="Regenerate">${ico("refresh", "sm")}</button>` : ""}<button type="button" data-act="up" class="${m.feedback === 1 ? "on" : ""}" aria-label="Good answer" title="Good answer">${ico("thumb-up", "sm")}</button><button type="button" data-act="down" class="${m.feedback === -1 ? "on" : ""}" aria-label="Bad answer" title="Bad answer">${ico("thumb-down", "sm")}</button></div>`;
+  return `<div class="msg-actions">${last && m.truncated ? `<button type="button" data-act="continue" class="chip" aria-label="Continue" title="The reply got cut off">${ico("arrow-up", "sm")}Continue</button>` : ""}${last && !m.pending && m.content ? `<button type="button" data-act="verify" class="chip" aria-label="Double-check this answer" title="Ask the AI to re-check its own answer">${ico("check", "sm")}Double-check</button>` : ""}${last && m.feedback === -1 ? `<button type="button" data-act="retry" class="chip" aria-label="Try a better answer" title="Answer again with the strongest model">${ico("refresh", "sm")}Try a better answer</button>` : ""}<button type="button" data-act="copy" aria-label="Copy" title="Copy">${ico("copy", "sm")}</button><button type="button" data-act="download" aria-label="Download answer as text" title="Download answer">${ico("download", "sm")}</button><button type="button" data-act="zip" aria-label="Download answer as ZIP" title="Download answer as ZIP">${ico("archive", "sm")}</button><button type="button" data-act="speak" aria-label="Read aloud" title="Read aloud">${ico("volume", "sm")}</button><button type="button" data-act="branch" aria-label="Branch chat from here" title="Branch chat from here">${ico("plus", "sm")}</button><button type="button" data-act="pin" class="${m.pinned ? "on" : ""}" aria-label="${m.pinned ? "Unpin message" : "Pin message"}" title="${m.pinned ? "Unpin" : "Pin"}">${ico("pin", "sm")}</button><button type="button" data-act="note" aria-label="Save as note" title="Save as note">${ico("book", "sm")}</button><button type="button" data-act="report" aria-label="Report this answer" title="Report this answer">${ico("shield", "sm")}</button>${last ? `<button type="button" data-act="shorter" class="chip">Shorter</button><button type="button" data-act="longer" class="chip">Longer</button>` : ""}${last ? `<button type="button" data-act="regen" aria-label="Regenerate" title="Regenerate">${ico("refresh", "sm")}</button>` : ""}<button type="button" data-act="up" class="${m.feedback === 1 ? "on" : ""}" aria-label="Good answer" title="Good answer">${ico("thumb-up", "sm")}</button><button type="button" data-act="down" class="${m.feedback === -1 ? "on" : ""}" aria-label="Bad answer" title="Bad answer">${ico("thumb-down", "sm")}</button></div>`;
 }
-const MODE_LABEL = { fast: "Fast", balanced: "Balanced", deep: "Deep" };
+const MODE_LABEL = { auto: "Auto", fast: "Fast", balanced: "Balanced", deep: "Deep" };
 function msgEl(m) {
   const el = document.createElement("article"); el.className = "msg " + m.role; m.el = el;
   const nickname = S.user && S.user.aiNickname;
@@ -759,6 +760,8 @@ $("chat-messages").addEventListener("click", async (e) => {
   if (act === "zip") { try { const r=await fetch("/api/export-answer-zip",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({content:m.content||"",filename:"vyra-answer.md"})}); if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.error||"ZIP export failed");} const blob=await r.blob(); const url=URL.createObjectURL(blob); const a=document.createElement("a"); a.href=url; a.download="vyra-answer.zip"; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); } catch(err){toast(err.message,"error");} }
   if (act === "speak") speak(m.content);
   if (act === "edit") { if (!m.id) return toast("Give it a second, this message is still saving."); S.editFromId = m.id; $("message-input").value = m.content; autosize(); $("message-input").focus(); toast("Editing. Send to replace this message and everything after it."); }
+  if (act === "verify") { send("Please double-check your last answer. Re-check every fact, calculation and line of code step by step. If you find a mistake, correct it and say what was wrong. If everything was right, say so briefly.", { modelType: "deep" }); return; }
+  if (act === "retry") { const u = S.msgs[idx - 1]; if (!u || !u.id) return toast("Give it a second, then try again."); send(u.content, { truncateFromId: u.id, improve: true }); return; }
   if (act === "regen") { const u = S.msgs[idx - 1]; if (!u || !u.id) return toast("Give it a second, then try again."); send(u.content, { truncateFromId: u.id }); }
   if (act === "continue") send("Continue exactly where you left off. Don't repeat what you already said.");
   if (act === "shorter" || act === "longer") { const u = S.msgs[idx - 1]; if (!u || !u.id) return toast("Give it a second, then try again."); send(u.content, { truncateFromId: u.id, length: act === "shorter" ? "concise" : "detailed" }); }
@@ -781,7 +784,7 @@ $("chat-messages").addEventListener("click", async (e) => {
   if (act === "note") { try { await post("/api/notes", { content: m.content, conversationId: S.conv }); toast("Saved to Notes"); } catch (err) { toast(err.message, "error"); } }
   if (act === "up" || act === "down") {
     if (!m.id) return; const v = act === "up" ? 1 : -1; const next = m.feedback === v ? 0 : v;
-    try { await post(`/api/messages/${m.id}/feedback`, { value: next }); m.feedback = next || null; refreshActions(); if (next) toast("Thanks for the feedback"); } catch (err) { toast(err.message, "error"); }
+    try { await post(`/api/messages/${m.id}/feedback`, { value: next }); m.feedback = next || null; refreshActions(); if (next) toast(next < 0 ? "Sorry about that. Tap \u201cTry a better answer\u201d under the reply." : "Thanks for the feedback"); } catch (err) { toast(err.message, "error"); }
   }
 });
 
@@ -796,7 +799,7 @@ async function send(text, opts = {}) {
   const truncateFromId = opts.truncateFromId || S.editFromId || null; S.editFromId = null;
   if (truncateFromId) { const i = S.msgs.findIndex((m) => m.id === truncateFromId); if (i >= 0) S.msgs = S.msgs.slice(0, i); }
   try { localStorage.removeItem(draftKey()); } catch (e) {}
-  const userMsg = { role: "user", content: text }; const ai = { role: "assistant", content: "", pending: true, mode: S.mode }; let stopped = false;
+  const userMsg = { role: "user", content: text }; const ai = { role: "assistant", content: "", pending: true, mode: opts.modelType || (opts.improve ? "deep" : S.mode) }; let stopped = false;
   S.msgs.push(userMsg, ai); renderMessages(); toBottom();
   $("message-input").value = ""; autosize(); setBusy(true);
   const ctrl = new AbortController(); S.abort = ctrl; let idle = setTimeout(() => ctrl.abort("timeout"), 60000);
@@ -805,7 +808,7 @@ async function send(text, opts = {}) {
   const paint = () => { raf = 0; const stick = nearBottom(); body.innerHTML = md(ai.content); if (stick) toBottom(); };
   try {
     const res = await fetch("/ask/stream", { method: "POST", credentials: "same-origin", signal: ctrl.signal, headers: { "Content-Type": "application/json", "X-Requested-With": "vyra" },
-      body: JSON.stringify({ rid: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)), question: text, conversationId: S.conv, persona: $("persona-select").value, language: $("lang-select").value, modelType: S.mode, temperature: $("temp-slider").value, truncateFromId, fileText, length: opts.length || S.length, tone: S.tone, eli5: S.eli5, projectId: S.projectId, useMemory: S.memoryOn, styleId: S.styleId || null }) });
+      body: JSON.stringify({ rid: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)), question: text, conversationId: S.conv, persona: $("persona-select").value, language: $("lang-select").value, modelType: opts.modelType || (opts.improve ? "deep" : S.mode), improve: !!opts.improve, temperature: $("temp-slider").value, truncateFromId, fileText, length: opts.length || S.length, tone: S.tone, eli5: S.eli5, projectId: S.projectId, useMemory: S.memoryOn, styleId: S.styleId || null }) });
     if (!res.ok) { const d = await res.json().catch(() => ({})); const err = new Error(d.error || "Something went wrong. Please try again."); err.data = d; throw err; }
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "";
     while (true) {
@@ -1245,18 +1248,127 @@ function speak(text) {
   if (speechSynthesis.speaking) { speechSynthesis.cancel(); return; }
   speechSynthesis.speak(new SpeechSynthesisUtterance(text.replace(/```[\s\S]*?```/g, " code block. ").replace(/[*_`#>]/g, "").slice(0, 3000)));
 }
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (SR) {
-  let rec = null; $("mic-btn").classList.remove("hidden");
-  $("mic-btn").onclick = () => {
-    if (rec) { rec.stop(); return; }
-    rec = new SR(); rec.lang = "en-NG"; rec.interimResults = true; const base = $("message-input").value;
-    rec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("message-input").value = (base ? base + " " : "") + t; autosize(); };
-    rec.onend = () => { rec = null; $("mic-btn").classList.remove("rec"); };
-    rec.onerror = () => toast("Couldn't hear you. Check that the microphone is allowed.");
-    rec.start(); $("mic-btn").classList.add("rec");
-  };
+// ---- batch 45 part 6: question of the day, My prompts, voice typing with Whisper ----
+const DAILY = [
+  { q: "What is the capital city of Nigeria?", o: ["Lagos", "Abuja", "Kano", "Ibadan"], a: 1, e: "Abuja became the capital in 1991, taking over from Lagos." },
+  { q: "In which year did Nigeria gain independence?", o: ["1957", "1960", "1963", "1966"], a: 1, e: "Nigeria became independent from Britain on 1 October 1960." },
+  { q: "What is the chemical symbol for gold?", o: ["Go", "Gd", "Au", "Ag"], a: 2, e: "Au comes from the Latin word for gold, 'aurum'." },
+  { q: "The Niger and Benue rivers meet near which Nigerian city?", o: ["Lokoja", "Onitsha", "Jos", "Calabar"], a: 0, e: "The two great rivers meet at Lokoja in Kogi State." },
+  { q: "What is 15% of 200?", o: ["15", "20", "30", "40"], a: 2, e: "10% of 200 is 20, and 5% is 10, so 15% is 30." },
+  { q: "Which planet is closest to the Sun?", o: ["Venus", "Earth", "Mars", "Mercury"], a: 3, e: "Mercury orbits closest to the Sun." },
+  { q: "Who wrote the novel 'Things Fall Apart'?", o: ["Wole Soyinka", "Chinua Achebe", "Chimamanda Adichie", "Ben Okri"], a: 1, e: "Chinua Achebe published it in 1958." },
+  { q: "How many states does Nigeria have (not counting the FCT)?", o: ["30", "33", "36", "37"], a: 2, e: "Nigeria has 36 states plus the Federal Capital Territory." },
+  { q: "Which gas do plants take in for photosynthesis?", o: ["Oxygen", "Carbon dioxide", "Nitrogen", "Hydrogen"], a: 1, e: "Plants use carbon dioxide, water and light to make food and release oxygen." },
+  { q: "What do the angles of a triangle add up to?", o: ["90 degrees", "180 degrees", "270 degrees", "360 degrees"], a: 1, e: "The three angles of any flat triangle add up to 180 degrees." },
+  { q: "Which Nigerian won the Nobel Prize in Literature in 1986?", o: ["Wole Soyinka", "Chinua Achebe", "Ken Saro-Wiwa", "Buchi Emecheta"], a: 0, e: "Wole Soyinka was the first African to win the literature prize." },
+  { q: "What does CPU stand for?", o: ["Central Processing Unit", "Computer Personal Unit", "Central Program Utility", "Core Power Unit"], a: 0, e: "The CPU is the 'brain' that runs a computer's instructions." },
+  { q: "What is the smallest prime number?", o: ["0", "1", "2", "3"], a: 2, e: "2 is the smallest prime, and the only even prime." },
+  { q: "What is the currency of Ghana?", o: ["Cedi", "Rand", "Shilling", "Naira"], a: 0, e: "Ghana uses the cedi." },
+  { q: "Which of these is NOT a primary colour of light (red, green, blue)?", o: ["Red", "Green", "Blue", "Yellow"], a: 3, e: "On screens, light mixes from red, green and blue. Yellow is made by mixing red and green." },
+  { q: "About how fast does light travel?", o: ["300 km per second", "3,000 km per second", "300,000 km per second", "3,000,000 km per second"], a: 2, e: "Light travels roughly 300,000 kilometres every second." },
+  { q: "What does HTML stand for?", o: ["HyperText Markup Language", "High Transfer Machine Language", "Home Tool Markup Language", "Hyperlink Text Menu Layout"], a: 0, e: "HTML is the language that describes the structure of web pages." },
+  { q: "In which year did Nigeria become a republic?", o: ["1960", "1963", "1966", "1979"], a: 1, e: "Nigeria became a republic on 1 October 1963, with Nnamdi Azikiwe as its first president." },
+  { q: "At sea level, at what temperature does water boil?", o: ["90 °C", "100 °C", "110 °C", "212 °C"], a: 1, e: "Water boils at 100 °C (which is 212 °F)." },
+  { q: "Which organ pumps blood around the body?", o: ["Liver", "Lungs", "Heart", "Kidney"], a: 2, e: "The heart pushes blood through your blood vessels." },
+  { q: "Which is the largest ocean on Earth?", o: ["Atlantic", "Indian", "Arctic", "Pacific"], a: 3, e: "The Pacific Ocean covers about a third of the planet." },
+];
+const dailyDay = () => Math.floor((Date.now() - new Date().getTimezoneOffset() * 60000) / 86400000);
+function dailyStreak() { try { return JSON.parse(localStorage.getItem("vyra-daily-streak:" + userKey()) || "{}"); } catch (e) { return {}; } }
+function renderDaily() {
+  const host = $("suggest"); if (!host) return;
+  const day = dailyDay(), item = DAILY[day % DAILY.length], key = "vyra-daily:" + userKey() + ":" + day; let done = null;
+  try { done = localStorage.getItem(key); } catch (e) {}
+  let card = $("daily-card"); if (!card) { card = document.createElement("div"); card.id = "daily-card"; card.className = "dq"; host.insertAdjacentElement("afterend", card); }
+  const st = dailyStreak(), alive = st.last === day || st.last === day - 1, streak = alive && st.n ? `<span class="tiny muted">${ico("flame", "sm")} ${st.n}-day streak</span>` : "";
+  const picked = done === null ? -1 : Number(done), right = picked === item.a;
+  card.innerHTML = `<div class="dq-h"><b>Question of the day</b>${streak}</div><p>${esc(item.q)}</p><div class="dq-o">${item.o.map((o, i) =>
+    `<button type="button" class="chip${done !== null && i === item.a ? " good" : ""}${done !== null && i === picked && !right ? " bad" : ""}" data-daily="${i}"${done !== null ? " disabled" : ""}>${esc(o)}</button>`).join("")}</div>` +
+    (done !== null ? `<p class="tiny" style="margin:8px 0 0"><b>${right ? "Correct!" : "Not quite."}</b> ${esc(item.e)} <button type="button" class="chip" data-daily-more="1">Explain more</button></p>` : "");
 }
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest("[data-daily],[data-daily-more]"); if (!b) return;
+  const day = dailyDay(), item = DAILY[day % DAILY.length], key = "vyra-daily:" + userKey() + ":" + day;
+  if (b.hasAttribute("data-daily-more")) { $("message-input").value = `Explain this question and answer in more detail, with an easy example: "${item.q}" The answer is: ${item.o[item.a]}.`; autosize(); $("message-input").focus(); return; }
+  try {
+    if (localStorage.getItem(key) !== null) return; localStorage.setItem(key, b.dataset.daily);
+    const st = dailyStreak(); const n = st.last === day - 1 ? (st.n || 0) + 1 : st.last === day ? st.n || 1 : 1;
+    localStorage.setItem("vyra-daily-streak:" + userKey(), JSON.stringify({ last: day, n }));
+  } catch (e) {}
+  renderDaily();
+});
+
+// ---- My prompts (saved on this device only) ----
+const PROMPT_STARTERS = [
+  ["Explain simply", "Explain this to me like I'm 12, with a simple everyday example:\n\n"],
+  ["Business post", "Write 3 short, catchy WhatsApp status or Instagram captions to promote my business.\nBusiness: \nProduct: \nTone: friendly"],
+  ["Study plan", "Make me a 7-day study plan with daily topics and short practice questions.\nSubject: \nExam date: "],
+  ["Polite message", "Write a polite but firm message. Keep it short and professional.\nTo: \nAbout: "],
+  ["Proofread", "Proofread and improve this text. Fix grammar, keep my meaning and my voice, and show only the corrected version:\n\n"],
+  ["Summarise", "Summarise the text below in 5 bullet points, then one line on what I should do next:\n\n"],
+];
+const promptKey = () => "vyra-prompts:" + userKey();
+function myPrompts() { try { const a = JSON.parse(localStorage.getItem(promptKey()) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function savePrompts(a) { try { localStorage.setItem(promptKey(), JSON.stringify(a.slice(0, 40))); } catch (e) { toast("Couldn't save on this device. Is private browsing on?", "error"); } }
+function openPrompts() {
+  const mine = myPrompts(), draft = $("message-input").value.trim().slice(0, 1500);
+  const row = (kind, i, title, text) => `<div class="board-row" style="gap:8px"><span style="flex:1;min-width:0"><b>${esc(title)}</b><br><small class="muted">${esc(text.replace(/\s+/g, " ").slice(0, 80))}${text.length > 80 ? "..." : ""}</small></span><button type="button" class="chip" data-pr-use="${kind}:${i}">Use</button>${kind === "mine" ? `<button type="button" class="chip" data-pr-del="${i}" aria-label="Delete prompt">${ico("trash", "sm")}</button>` : ""}</div>`;
+  $("generic-card").innerHTML = `<div class="modal-head"><h2>My prompts</h2><button class="icon-btn" data-close aria-label="Close">${ico("x")}</button></div>
+    <p class="tiny muted" style="margin:0 0 8px">Tap Use to put a prompt in the message box. Your own prompts are saved on this device only.</p>
+    ${mine.length ? `<h4 style="margin:6px 0">Saved by you</h4>` + mine.map((p, i) => row("mine", i, p.title, p.text)).join("") : ""}
+    <h4 style="margin:10px 0 6px">Ready to use</h4>${PROMPT_STARTERS.map((p, i) => row("starter", i, p[0], p[1])).join("")}
+    <h4 style="margin:12px 0 6px">Save a new prompt</h4>
+    <input class="input" id="pr-title" maxlength="40" placeholder="Name, e.g. Weekly report"><textarea class="input" id="pr-text" rows="3" maxlength="1500" placeholder="The prompt text" style="margin-top:6px">${esc(draft)}</textarea>
+    <button type="button" class="btn primary block" id="pr-save" style="margin-top:8px">Save prompt</button>`;
+  openModal("generic-modal");
+  $("generic-card").querySelectorAll("[data-pr-use]").forEach((b) => (b.onclick = () => { const [k, i] = b.dataset.prUse.split(":"), text = k === "mine" ? (myPrompts()[+i] || {}).text : (PROMPT_STARTERS[+i] || [])[1];
+    if (!text) return; $("message-input").value = text; autosize(); closeModals(); $("message-input").focus(); }));
+  $("generic-card").querySelectorAll("[data-pr-del]").forEach((b) => (b.onclick = () => { const a = myPrompts(); a.splice(+b.dataset.prDel, 1); savePrompts(a); openPrompts(); }));
+  $("pr-save").onclick = () => { const title = $("pr-title").value.trim().slice(0, 40), text = $("pr-text").value.trim().slice(0, 1500);
+    if (!title || !text) { toast("Give the prompt a name and some text."); return; } const a = myPrompts(); a.unshift({ title, text }); savePrompts(a); toast("Prompt saved"); openPrompts(); };
+}
+$("prompts-btn").onclick = openPrompts;
+
+// ---- Voice typing: Groq Whisper first (Yoruba, Hausa, Nigerian accents), the browser's own mic as a back-up ----
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+if (SR || canRecord) $("mic-btn").classList.remove("hidden");
+let recorder = null, recStream = null, recTimer = null, srRec = null;
+async function startRecording() {
+  try { recStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast("Allow the microphone to speak your message."); return; }
+  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t)) || "", chunks = [];
+  try { recorder = new MediaRecorder(recStream, type ? { mimeType: type } : undefined); } catch (e) { recStream.getTracks().forEach((t) => t.stop()); S.whisperOk = false; startBrowserSpeech(); return; }
+  recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  recorder.onstop = async () => {
+    clearTimeout(recTimer); recStream.getTracks().forEach((t) => t.stop()); $("mic-btn").classList.remove("rec");
+    const blob = new Blob(chunks, { type: (recorder && recorder.mimeType) || type || "audio/webm" }); recorder = null;
+    if (blob.size < 1500) { toast("I didn't hear anything. Try again."); return; } await transcribeBlob(blob);
+  };
+  recorder.start(); $("mic-btn").classList.add("rec"); recTimer = setTimeout(() => { if (recorder && recorder.state === "recording") recorder.stop(); }, 60000);
+  toast("Listening... tap the mic again when you finish.");
+}
+async function transcribeBlob(blob) {
+  const input = $("message-input"), old = input.placeholder; input.placeholder = "Turning your voice into text...";
+  try {
+    const fd = new FormData(); fd.append("audio", blob, "voice." + (blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm")); fd.append("language", $("lang-select").value);
+    const res = await fetch("/api/transcribe", { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "vyra" }, body: fd }), d = await res.json().catch(() => ({}));
+    if (res.status === 503 && SR) { S.whisperOk = false; toast("Using your browser's microphone instead. Tap the mic and speak again."); return; }
+    if (!res.ok) throw new Error(d.error || "Couldn't turn your voice into text. Please type it instead.");
+    if (d.text) { input.value = (input.value ? input.value + " " : "") + d.text; autosize(); input.focus(); } else toast("I couldn't make out any words. Try again closer to the mic.");
+  } catch (e) { toast(e.message, "error"); } finally { input.placeholder = old; }
+}
+function startBrowserSpeech() {
+  if (!SR) { toast("Voice typing isn't available in this browser."); return; }
+  srRec = new SR(); srRec.lang = "en-NG"; srRec.interimResults = true; const base = $("message-input").value;
+  srRec.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; $("message-input").value = (base ? base + " " : "") + t; autosize(); };
+  srRec.onend = () => { srRec = null; $("mic-btn").classList.remove("rec"); };
+  srRec.onerror = () => toast("Couldn't hear you. Check that the microphone is allowed.");
+  srRec.start(); $("mic-btn").classList.add("rec");
+}
+$("mic-btn").onclick = () => {
+  if (recorder && recorder.state === "recording") { recorder.stop(); return; }
+  if (srRec) { srRec.stop(); return; }
+  if (canRecord && S.whisperOk !== false) startRecording(); else startBrowserSpeech();
+};
 
 async function loadWorkspace() {
   try {

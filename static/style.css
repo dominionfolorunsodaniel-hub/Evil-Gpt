@@ -614,3 +614,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 #voice-cats .chip{padding:5px 11px}
 #voice-cast select{min-width:0}
 @media(max-width:600px){label.field>span:has(#voice-pick){flex-wrap:wrap}#voice-pick{flex:1 1 100%!important;min-width:0}}   /* full-width voice name on phones; Hear it and the star sit underneath */
+
+/* ---- batch 45 part 6: Auto mode fit, question of the day ---- */
+@media(max-width:420px){.tools .seg button{padding:6px 9px;font-size:13px}.tools .seg button .ico{display:none}}
+.dq{max-width:520px;margin:16px auto 0;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);text-align:left}
+.dq-h{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.dq p{margin:8px 0}
+.dq-o{display:flex;flex-wrap:wrap;gap:8px}
+.chip.good{background:#16a34a22;border-color:#16a34a;color:inherit}
+.chip.bad{background:#dc262622;border-color:#dc2626;color:inherit}
+.dq .chip[disabled]{opacity:1;cursor:default}
+@media(max-width:420px){.composer .icon-btn{width:34px;height:34px}}
