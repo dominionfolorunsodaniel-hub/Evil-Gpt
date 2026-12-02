@@ -106,3 +106,14 @@ BATCH 45, PART 3: tidy top bar and mode switch on phones (static/style.css only,
 - The keyboard-shortcuts button is hidden on phones (it means nothing there). On very small phones (420 px or less) the "copy whole conversation" top button is hidden; the copy button under each reply still works.
 - Fast / Balanced / Deep now sits inside a soft rounded control with a gentle shadow on the chosen mode, and the message box gets a soft glow when you type.
 - Checked only on a computer-made preview in a 360 px window with sample data, not on your real phone. Please send a new screenshot after you upload it.
+
+
+BATCH 45, PART 4: starter buttons, greeting, and prices in the person's own currency
+- Home screen: the four starter buttons ("Learn something", "Fix my code", "Improve my writing", "Plan a business idea") show their words again. An older style rule was hiding them, which is why only icons were visible on phones. Checked in a 360 px preview: no sideways overflow.
+- Greeting: uses a friendly name ("COLDGPT" becomes "Coldgpt", "ada_obi99" becomes "Ada") and a different welcome line each day of the week.
+- Location detection now really works. Before, it only looked for a Cloudflare header that Render does not send, and nothing saved the result, so every customer saw naira. Now, the first time someone opens the site, the browser's timezone picks the currency (Lagos = naira; London = pounds; other countries we have no special price for = US dollars). A geo header from the host wins if one exists. Language is NOT changed.
+- A person's own choice is never overridden: saving a currency or preferences marks the person as decided (new column evil_users.location_set, created automatically when the site starts). Admin is skipped. Detection runs once per person.
+- Prices are exactly as before (your dollar prices, charged in naira). The plans page shows US$ for anyone not on naira, as it already did. No exchange rates were added and no price was doubled, as you decided.
+- Message-limit bar: already existed (sidebar meter, ring, and a "messages left, resets in ..." label), so nothing was added.
+- Honest limits: a Nigerian travelling or using a VPN in another timezone will see dollars until they switch with the currency drop-down on the plans page. Timezones are a good clue, not proof. Not tested on a real iPhone or a real server.
+- Files: app.py, static/script.js, static/style.css, tests/test_batch45.py. Suite: 166 passed.
