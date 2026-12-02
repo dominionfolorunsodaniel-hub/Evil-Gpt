@@ -356,3 +356,63 @@ def test_front_end_wiring_exists():
     js = open("static/script.js", encoding="utf-8").read(); css = open("static/style.css", encoding="utf-8").read()
     assert "detectLocationOnce()" in js and "/api/preferences/detect" in js and "friendlyName(S.user.username)" in js
     assert ".suggest button>span{display:inline}" in css   # the labels an older rule had hidden
+
+
+# ---- batch 45 part 5: voice page upgrades, health check ----
+def test_health_route_admin_only_and_reports_everything(client, monkeypatch):
+    c, cat = client
+    assert c.get("/api/admin/voice/health", headers=H).status_code in (401, 403)   # a normal user can never see it
+    monkeypatch.setattr(vyra, "current_user", lambda: dict(USER, is_admin=True))
+    monkeypatch.setattr(vyra.vyra_piper, "voices_on_disk", lambda: ["en_US-lessac-medium", "en_GB-alba-medium"])
+    monkeypatch.setattr(vyra.vyra_piper, "piper_version", lambda: "1.3.0")
+    r = c.get("/api/admin/voice/health", headers=H); assert r.status_code == 200
+    d = r.get_json(); names = {x["name"]: x for x in d["checks"]}
+    assert {"Voice engine", "Piper installed", "Voices downloaded", "Voice list", "Memory", "MP3 downloads", "Waiting line"} <= set(names)
+    assert names["Piper installed"]["ok"] and "1.3.0" in names["Piper installed"]["detail"] and "2 on the server" in names["Voices downloaded"]["detail"]
+    monkeypatch.setattr(vyra.vyra_piper, "available", lambda: False)
+    d = c.get("/api/admin/voice/health", headers=H).get_json()
+    assert d["allOk"] is False and not {x["name"]: x for x in d["checks"]}["Piper installed"]["ok"]
+
+
+def test_overview_reports_categories_and_formats():
+    names = [k for k, _ in vt.CATEGORY_LABELS]
+    assert names[0] == "recommended" and {"female", "male", "deep", "young", "newsreader", "storyteller"} <= set(names)
+
+
+def test_ready_made_scripts_exist_and_the_demo_ones_use_the_new_features():
+    js = open("static/script.js", encoding="utf-8").read(); html = open("templates/index.html", encoding="utf-8").read()
+    for k in ("ad", "church", "yt", "school", "greet", "pod", "product", "bday", "event", "talk"):
+        assert f'  {k}: "' in js and f'data-tpl="{k}"' in html, k
+    import re as _re
+    scripts = dict(_re.findall(r'^  (\w+): "((?:[^"\\]|\\.)*)",?$', js.split("const VOICE_TEMPLATES = {")[1].split("};")[0], _re.M))
+    talk = scripts["talk"].replace("\\n", "\n")
+    assert vt.find_speakers(talk) == ["Ada", "Tunde"]
+    vt.parse_script(talk, "V", {}, multi=True)                                 # it really parses
+    for k, body in scripts.items():                                            # no ready-made script may trip our own scam/hate filter
+        assert vt.abuse_reason(body.replace("\\n", "\n")) is None, k
+        assert vt.cost_chars(body.replace("\\n", "\n"), multi=(k == "talk")) <= 3000, k
+    assert "₦15,000" in scripts["product"] and "[pause 1s]" in scripts["pod"]
+
+
+def test_subtitle_builder_in_the_browser_matches_the_server_one():
+    import shutil, subprocess, re as _re
+    if not shutil.which("node"): pytest.skip("node not installed")
+    js = open("static/script.js", encoding="utf-8").read()
+    fn = js[js.index("function buildSrt"):js.index("function saveTextFile")]
+    text = "Hello there. [pause 2s] Second one here.\nThird."
+    tl = [[0, 12, 0.0, 1.0], [13, 40, 3.2, 4.75], [41, 47, 5.0, 5.5]]
+    out = subprocess.run(["node", "-e", fn + f"console.log(JSON.stringify(buildSrt({json.dumps(text)}, {json.dumps(tl)})))"], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    browser = json.loads(out.stdout)
+    assert "1\n00:00:00,000 --> 00:00:01,000\nHello there." in browser and "2\n00:00:03,200 --> 00:00:04,750\nSecond one here." in browser   # the [pause] tag never shows in subtitles
+    server = vt.build_srt(text, [tuple(x) for x in tl])
+    assert [l for l in browser.split("\n") if "-->" in l] == [l for l in server.split("\n") if "-->" in l]
+
+
+def test_page_has_every_new_control():
+    html = open("templates/index.html", encoding="utf-8").read(); js = open("static/script.js", encoding="utf-8").read()
+    for el in ("voice-cats", "voice-estimate", "voice-tip", "voice-multi", "voice-cast", "voice-comma", "voice-style", "voice-format", "voice-share", "voice-srt", "voice-health-btn", "voice-health"):
+        assert f'id="{el}"' in html, el
+    for fn in ("voiceCheck", "renderCast", "shareVoice", "buildSrt", "loadVoiceHealth", "voiceBody"):
+        assert f"function {fn}" in js or f"async function {fn}" in js, fn
+    assert "voice_busy" in js and "api/voice/check" in js and "api/admin/voice/health" in js and "X-Voice-Timeline" in js
