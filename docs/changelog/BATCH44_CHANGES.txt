@@ -136,3 +136,18 @@ You can now SEE and USE the Part 1 engine features from the page.
 - NOT checked: real voices and real MP3, a real iPhone or Android share sheet, and the live health numbers on Render (the memory figure is read from the server itself, so the first real reading will tell).
 - On phones the voice dropdown now gets its own full-width row so voice names are readable.
 - Files: app.py, static/script.js, static/style.css, templates/index.html, tests/test_batch45.py, docs/changelog/BATCH44_CHANGES.txt.
+
+
+=== PART 6: "Add it all" (smarter AI, 8 features) ===
+1. Double-check button: under the latest answer. The AI re-checks its own facts, maths and code with the Deep model (costs 2 messages, like Deep).
+2. Thumbs-down now shows "Try a better answer". It re-asks the same question with Deep and a note telling the AI the first answer was not good.
+3. Auto mode (now the default for new people): quick chat goes to Fast, anything hard (files, code, maths, long or "explain/compare/why" questions, exam and tutor personas) goes to Deep. Saves Groq quota and the customer's message allowance.
+4. New persona "JAMB / WAEC prep" (appears in the persona picker by itself).
+5. Voice typing now uses Groq Whisper (POST /api/transcribe): better for Yoruba, Hausa and Nigerian accents. Limits: 20 per minute per person, 3 MB (about 1 minute). Audio is never saved. If Whisper is off or fails, the old browser mic is used.
+6. "My prompts" (star button by the mic): 6 ready prompts plus your own saved ones. Saved on the person's device only.
+7. Nigeria knowledge: people in Nigeria get naira, local examples and Pidgin replies. Anyone asking about JAMB, WAEC, tax, CAC, etc. is told to confirm figures on the official website.
+8. Question of the day on the welcome screen (21 questions, one a day, streak counter, "Explain more" button). No free messages are given for it.
+Files changed: app.py, static/script.js, static/style.css, templates/index.html, tests/test_batch45.py, this file.
+Tests: 177 pass (6 new groups: Auto mode, Nigeria prompt, exam persona, transcribe routes, page wiring, question pool).
+NOT TESTED for real: Whisper with real voices, real Groq answers (whether Auto and Double-check give better answers), real iPhone mic, Groq free-tier limits for Whisper (check your Groq dashboard after deploy).
+Possible risk: set WHISPER_MODEL in Render only if you want a different Whisper model; the default is whisper-large-v3-turbo.
