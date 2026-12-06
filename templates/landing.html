@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>{{ brand }}: chat with AI and make images</title>
-  <meta name="description" content="{{ brand }} is an AI assistant for chat and image making. Start with a free trial and pay in naira by card or bank transfer.">
-  <meta property="og:title" content="{{ brand }}"><meta property="og:description" content="Chat with AI and make images. Free trial, pay in naira.">
+  <meta name="description" content="{% if payments_enabled %}{{ brand }} is an AI assistant for chat and image making. Start with a free trial and pay in naira by card or bank transfer.{% else %}{{ brand }} is an AI assistant for chat and image making. Free to use, with a fair daily limit.{% endif %}">
+  <meta property="og:title" content="{{ brand }}"><meta property="og:description" content="{% if payments_enabled %}Chat with AI and make images. Free trial, pay in naira.{% else %}Chat with AI and make images. Free to use.{% endif %}">
   <meta name="theme-color" content="#0e0b14">
   <link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/static/icon-192.png" type="image/png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -25,9 +25,9 @@
   <section class="hero">
     <div>
       <h1>Ask anything.<br>Make anything.</h1>
-      <p class="lead">{{ brand }} answers questions, writes and fixes code, explains hard topics and turns your words into images. Start free, pay in naira when you need more.</p>
-      <div class="cta"><a class="btn primary" href="{{ start }}">Start your free trial</a><a class="btn" href="#plans">See plans</a></div>
-      <small>2 days of full access. No card needed.</small>
+      <p class="lead">{{ brand }} answers questions, writes and fixes code, explains hard topics and turns your words into images. {% if payments_enabled %}Start free, pay in naira when you need more.{% else %}It is free to use right now, with a fair daily limit.{% endif %}</p>
+      <div class="cta"><a class="btn primary" href="{{ start }}">{{ 'Start your free trial' if payments_enabled else 'Start free' }}</a>{% if payments_enabled %}<a class="btn" href="#plans">See plans</a>{% endif %}</div>
+      <small>{% if payments_enabled %}2 days of full access. No card needed.{% else %}Free to use. No card needed.{% endif %}</small>
       <p class="daily-fact" id="daily-fact"></p>
     </div>
     <div class="demo" aria-label="Example conversation">
@@ -49,11 +49,16 @@
       <div class="feat"><svg class="ico"><use href="#i-pen"/></svg><h3>Personas</h3><p>Switch between tutor, writer, code reviewer and business advisor, or write your own.</p></div>
       <div class="feat"><svg class="ico"><use href="#i-paperclip"/></svg><h3>Chat with a PDF</h3><p>Attach a PDF and ask for a summary or answers from it.</p></div>
       <div class="feat"><svg class="ico"><use href="#i-flame"/></svg><h3>Daily check-in</h3><p>Check in every day for bonus messages. Longer streaks earn more.</p></div>
+      {% if payments_enabled %}
       <div class="feat"><svg class="ico"><use href="#i-card"/></svg><h3>Pay in naira</h3><p>Pay by card or bank transfer. Plans last 30 days and never renew without you.</p></div>
+      {% else %}
+      <div class="feat"><svg class="ico"><use href="#i-star"/></svg><h3>Free for now</h3><p>Everything is free while we grow, within a fair daily limit. Paid plans are coming soon.</p></div>
+      {% endif %}
     </div>
   </section>
 
   <section class="section" id="plans">
+    {% if payments_enabled %}
     <h2>Plans that grow with you</h2>
     <p class="lead">Everyone starts with a free trial. After it ends you can stay on Free or pick a plan.</p>
     <div class="plans-grid" style="margin-top:26px">
@@ -67,6 +72,25 @@
       </div>
       {% endfor %}
     </div>
+    {% else %}
+    <h2>Free for everyone</h2>
+    <p class="lead">Paid plans are coming soon. For now everything is free, with a fair daily limit so it stays fast for everyone.</p>
+    <div class="plans-grid" style="margin-top:26px">
+      <div class="plan popular">
+        <span class="pill brand tag">Available now</span>
+        <h3>Free</h3>
+        <div class="price">Free</div>
+        <ul><li><svg class="ico"><use href="#i-check"/></svg>{{ '{:,}'.format(free_daily_messages or 10) }} messages every {{ window_hours }} hours</li><li><svg class="ico"><use href="#i-check"/></svg>{{ '{:,}'.format(plans['free'].daily_images) }} images a day</li><li><svg class="ico"><use href="#i-check"/></svg>Fast and Deep modes</li></ul>
+        <a class="btn primary" href="{{ start }}">Start free</a>
+      </div>
+      <div class="plan">
+        <h3>Paid plans</h3>
+        <div class="price">Coming soon</div>
+        <ul><li><svg class="ico"><use href="#i-check"/></svg>Higher limits</li><li><svg class="ico"><use href="#i-check"/></svg>Longer messages and files</li></ul>
+        <a class="btn" href="{{ start }}" aria-disabled="true">Coming soon</a>
+      </div>
+    </div>
+    {% endif %}
   </section>
 
   <footer class="l-foot"><span>© {{ brand }}</span><span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/changelog">What's new</a></span></footer>
