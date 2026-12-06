@@ -245,7 +245,7 @@ setInterval(() => { // keeps the countdown fresh and refills the bar when the wi
 }, 30000);
 function planLabel() { const u = S.user; if (u.isAdmin) return "Infinity"; return u.trial ? "Free trial" : (S.plans[u.plan]?.name || "Free"); }
 async function refreshMe() {
-  const d = await api("/api/me"); S.user = d.user; S.usage = d.usage; S.images = d.images; S.plans = d.plans; S.paystack = d.paystack; S.badges = d.badges;
+  const d = await api("/api/me"); S.user = d.user; S.usage = d.usage; S.images = d.images; S.plans = d.plans; S.paystack = d.paystack; S.paymentsEnabled = d.paymentsEnabled !== false; S.badges = d.badges;
   S.windowHours = (d.billing && d.billing.windowHours) || 4; if (d.billing && d.billing.multipliers) Object.assign(BILLING_FACTORS, d.billing.multipliers); // one source of truth: the server
   const u = S.user, us = S.usage;
   $("news-dot").classList.toggle("hidden", !u.hasNewsUpdate);
@@ -324,6 +324,7 @@ async function loadDev() {
     if (!tr.started) { msg = `Free trial: your first key starts ${tr.days} free days (up to ${fmtN(tr.dailyRequests)} requests a day, replies up to ${fmtN(tr.maxTokens)} tokens). After that, recharge at least ${money} to keep using your keys.`; cls = "info"; }
     else if (d.billing === "trial") { msg = `Free trial: ${tr.daysLeft} day${tr.daysLeft === 1 ? "" : "s"} left (up to ${fmtN(tr.dailyRequests)} requests a day). After that, recharge at least ${money} to keep using your keys.`; cls = "info"; }
     else if (d.billing === "recharge_required") { msg = `Your free trial has ended, so your keys are paused. Recharge at least ${money} below and they work again.`; cls = "warn"; }
+    if (S.paymentsEnabled === false && msg) msg = msg.replace(/After that, recharge[^.]*\./, "Paid API access is coming soon.").replace(/Recharge at least[^.]*\./, "Paid API access is coming soon.");
     tb.textContent = msg; tb.className = "api-trial " + cls + (msg ? "" : " hidden");
     window.__devMeta = { trial: tr, expiryDefault: d.expiryDefault || 30, minTopupNgn: d.minTopupNgn };
     $("dev-bank").textContent = d.bank ? `Pay at least ₦${fmtN(d.minTopupNgn)} to ${d.bank.bank_name}, ${d.bank.account_number} (${d.bank.account_name}), then tap "I have paid". Rate: ₦${fmtN(d.ngnPerUsd)} = $1. Credit is added after we confirm.` : `Minimum ₦${fmtN(d.minTopupNgn)}. Ask the admin for payment details.`;
@@ -346,6 +347,7 @@ document.addEventListener("click", async (ev) => {
     else if (t.id === "dev-key-create") { setBtn(t, true); try { const d = await post("/api/dev/keys", { name: $("dev-key-name").value, expiresInDays: Number($("dev-key-expiry").value) }); $("dev-new-key").textContent = d.key; $("dev-new-key-exp").textContent = `This key stops working on ${fmtD(d.expiresAt)} (${d.expiresInDays} days).` + (d.trialJustStarted ? ` Your ${(d.trial && d.trial.daysLeft) || 30}-day free trial has started.` : ""); $("key-step1").classList.add("hidden"); $("key-step2").classList.remove("hidden"); loadDev(); } finally { setBtn(t, false); } }
     else if (t.id === "dev-key-copy") { toast(await copyText($("dev-new-key").textContent) ? "Key copied" : "Copy failed. Select and copy it by hand.", "ok"); }
     else if (t.dataset.copy) { toast(await copyText($(t.dataset.copy).textContent) ? "Copied" : "Copy failed", "ok"); }
+    else if (t.id === "dev-topup-send" && S.paymentsEnabled === false) { toast("Payments are coming soon. Everything is free for now."); }
     else if (t.id === "dev-topup-send") { await post("/api/dev/topup", { amountNgn: $("dev-topup-amt").value, note: $("dev-topup-note").value }); toast("Sent. Credit is added after we confirm your payment."); $("dev-topup-amt").value = ""; $("dev-topup-note").value = ""; loadDev(); }
     else if (t.dataset.tp) { await post(`/api/admin/dev/topups/${t.dataset.tp}/${t.dataset.act}`); toast("Done"); loadDev(); }
     else if (t.id === "dev-grant-btn") { await post("/api/admin/dev/grant", { username: $("dev-grant-user").value, amountUsd: $("dev-grant-usd").value }); toast("Credit added"); $("dev-grant-usd").value = ""; loadDev(); }
@@ -1023,6 +1025,11 @@ function ensureCurrencyPicker() {
 }
 function renderPlans() {
   const grid=$("plans-grid"), u=S.user||{}, plans=S.plans||{};
+  if(S.paymentsEnabled===false&&!u.isAdmin){
+    const fp=plans.free||{}, lim=(S.usage&&S.usage.limit)||fp.window_messages||0;
+    grid.innerHTML=`<div class="plan current"><h3>Free for everyone</h3><div class="price">Free</div><ul><li>${Number(lim).toLocaleString()} messages every ${S.windowHours||24} hours (a Deep answer counts as 2)</li><li>${Number(fp.daily_images||0).toLocaleString()} images a day</li><li>Fast and Deep modes</li><li>Chat history and memory</li></ul><button class="btn" disabled>Paid plans: coming soon</button></div>`;
+    return;
+  }
   if(u.isAdmin){grid.innerHTML=`<div class="plan current"><h3>${ico("crown","sm")}Infinity (Admin)</h3><p class="muted">The administrator account has its own privileged access: no message or image limits and no plan to buy. Customer plans are managed in Admin > Users.</p></div>`;return;}
   ensureCurrencyPicker(); const usdView=((u.currency||"NGN")!=="NGN"); $("currency-view").value=usdView?"USD":"NGN";
   const entries=Object.entries(plans).filter(([k,p])=>p&&p.name&&["free","starter","plus","pro","business","enterprise"].includes(k));
