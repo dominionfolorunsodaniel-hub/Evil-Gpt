@@ -1,0 +1,37 @@
+VYRA FREE MODE (payments off) + SMARTER CHAT
+Replace app.py and static/script.js with these two files, then redeploy.
+
+THE SWITCH
+  PAYMENTS_ENABLED not set (or 0)  = free mode (default after this update)
+  PAYMENTS_ENABLED=1               = payments back exactly as before (plans, trial, Paystack, bank transfer, coupons, API recharge)
+
+WHAT FREE MODE DOES
+  - Everyone gets the Free plan; the unlimited free trial is switched off (it bypassed every limit).
+  - Plans page shows "Free for everyone" + "Paid plans: coming soon".
+  - Payment routes are closed (return "Payments are coming soon"): upgrade, card init, bank details, payment proof, coupons, API recharge, trial claim.
+  - Already-approved payments and the Paystack webhook still settle; people who already have an active paid plan keep it.
+  - Memory and custom personas are free for everyone.
+
+LIMITS (change in Render, no code needed)
+  FREE_DAILY_MESSAGES = 10    per person (a Deep answer counts as 2)
+  FREE_WINDOW_HOURS   = 24    how long before a person's allowance resets
+  SITE_DAILY_MESSAGES = 120   ALL people together per day, resets at midnight Nigerian time. 0 = off.
+  Also: daily check-in bonus messages still work but count toward the site total. Failed answers are refunded.
+  The public /v1 API also counts against SITE_DAILY_MESSAGES.
+
+WHY THESE NUMBERS (Groq free tier, per Groq's docs: about 8,000 tokens/minute and 200,000 tokens/day per model, shared by the whole organization)
+  One answer with thinking costs roughly 2,500 to 4,000 tokens, so each model gives about 50 to 80 answers a day.
+  Fast and Deep are two different models, so roughly 100 to 150 answers a day in total. 120 stays under that.
+  These are estimates. Watch usage in the Groq console for a few days and adjust SITE_DAILY_MESSAGES.
+
+SMARTER CHAT
+  - When a request is too big for the free tier the OLDEST chat turns are dropped first (before cutting an attached file).
+  - Long chats get a one-line reminder of how they began (no extra AI call).
+  - Web search inside chat for "latest / today / price / news / weather / who is the current..." questions.
+    Needs TAVILY_API_KEY. WEB_SEARCH_IN_CHAT=0 turns it off. WEB_SEARCH_PER_HOUR=6 per person.
+  - Default temperature 0.6 (was 0.9) and lighter repeat penalties (0.1/0.1). Env vars AI_TEMPERATURE_DEFAULT,
+    AI_FREQUENCY_PENALTY, AI_PRESENCE_PENALTY still override.
+
+NOT DONE (templates were not in the upload)
+  templates/landing.html and templates/index.html may still show paid plan prices. They now receive payments_enabled
+  (and free_daily_messages on the landing page). Wrap pricing with {% if payments_enabled %} ... {% else %}Coming soon{% endif %}.
