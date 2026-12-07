@@ -5018,6 +5018,7 @@ OWNER_HELP = ("Owner commands:\n"
               "/tickets — open support tickets\n"
               "/reports — open user reports\n"
               "/users — recent accounts\n"
+              "/allusers — list all account usernames\n"
               "/close ticket_number — close a ticket\n"
               "/stats — site usage\n\n"
               "Reply directly to a #T ticket notification to send your answer to that user.")
@@ -5055,6 +5056,26 @@ def _tg_owner_message(msg, text, chat_id):
     if cmd == "/users":
         rows = q_all("SELECT username, id, is_suspended FROM evil_users WHERE is_admin=FALSE ORDER BY created_at DESC LIMIT 10")
         tg_send(chat_id, "\n".join(f"{r['username']} (ID {r['id']}) · {'suspended' if r['is_suspended'] else 'active'}" for r in rows) or "No accounts found."); return
+    if cmd in ("/allusers", "/usernames"):
+        rows = q_all("SELECT username, id FROM evil_users ORDER BY created_at ASC")
+        if not rows:
+            tg_send(chat_id, "No accounts found."); return
+        lines = [f"@{r['username']} (ID {r['id']})" if r.get("username") else f"(no username) (ID {r['id']})" for r in rows]
+        chunks, current = [], ""
+        for line in lines:
+            candidate = (current + "\n" + line) if current else line
+            if len(candidate) > 3400:
+                chunks.append(current); current = line
+            else:
+                current = candidate
+        if current: chunks.append(current)
+        total = len(rows)
+        for i, chunk in enumerate(chunks, 1):
+            tg_send(chat_id, f"All VYRA usernames · {total} accounts · part {i}/{len(chunks)}\n\n{chunk}")
+        audit("telegram", "list_all_usernames", f"listed {total} accounts")
+        return
+    if cmd == "/message":
+        tg_send(chat_id, "You're using the bot's owner account, so /message is for regular users contacting support. To test it, send /message from a different Telegram account.\n\nFor admin support, use /tickets or reply to a #T ticket notification."); return
     if cmd == "/close" and args and args[0].lstrip("#T").isdigit():
         tid = int(args[0].lstrip("#T"))
         q_run("UPDATE evil_tickets SET status='closed' WHERE id=%s", (tid,))
@@ -5202,7 +5223,7 @@ def admin_telegram_setup():
     hook = tg_call("setWebhook", {"url": f"{base}/api/telegram/webhook/{TELEGRAM_WEBHOOK_SECRET}", "secret_token": TELEGRAM_WEBHOOK_SECRET, "allowed_updates": ["message", "callback_query"], "drop_pending_updates": True})
     tg_call("setMyCommands", {"commands": [{"command": "start", "description": "Welcome and help"}, {"command": "help", "description": "How this bot works"}, {"command": "message", "description": "Send a message to support"}, {"command": "report", "description": "Report a concern"}, {"command": "appeal", "description": "Appeal an account restriction"}, {"command": "rules", "description": "Read VYRA rules"}, {"command": "id", "description": "Show your Telegram id"}]})
     if TELEGRAM_OWNER_ID.isdigit():
-        tg_call("setMyCommands", {"scope": {"type": "chat", "chat_id": int(TELEGRAM_OWNER_ID)}, "commands": [{"command": c, "description": d} for c, d in (("help", "Owner commands"), ("tickets", "Open messages"), ("reports", "Open user reports"), ("users", "Recent accounts"), ("stats", "Site numbers"), ("ban", "Permanent ban"), ("suspend", "Temporary suspension"), ("unban", "Lift a ban"), ("strikes", "Strike history"), ("lookup", "Account status"), ("close", "Close a ticket"))]})
+        tg_call("setMyCommands", {"scope": {"type": "chat", "chat_id": int(TELEGRAM_OWNER_ID)}, "commands": [{"command": c, "description": d} for c, d in (("help", "Owner commands"), ("tickets", "Open messages"), ("reports", "Open user reports"), ("users", "Recent accounts"), ("allusers", "List all usernames"), ("stats", "Site numbers"), ("ban", "Permanent ban"), ("suspend", "Temporary suspension"), ("unban", "Lift a ban"), ("strikes", "Strike history"), ("lookup", "Account status"), ("close", "Close a ticket"))]})
     info = (tg_call("getWebhookInfo") or {}).get("result") or {}; me = (tg_call("getMe") or {}).get("result") or {}
     return jsonify({"ok": bool((hook or {}).get("ok")), "bot": me.get("username"), "ownerIdSet": bool(TELEGRAM_OWNER_ID), "pendingUpdates": info.get("pending_update_count"), "lastError": info.get("last_error_message"), "telegram": (hook or {}).get("description")})
 
