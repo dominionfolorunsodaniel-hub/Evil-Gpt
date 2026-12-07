@@ -83,7 +83,7 @@ TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstr
 MOD_ENABLED = os.environ.get("MODERATION_ENABLED", "1") != "0"      # automatic jailbreak / illegal-request detection
 MOD_WARN_FIRST = os.environ.get("MOD_WARN_FIRST", "1") != "0"       # a first, mild jailbreak attempt only gets a warning
 MOD_DECAY_DAYS = _env_int0("MOD_DECAY_DAYS", 365, 0, 3650)          # strikes older than this stop counting (0 = never)
-MOD_LADDER_HOURS = (24, 48, 72, 120, 168, 504, 720)                 # 24h, 2d, 3d, 5d, 1 week, 3 weeks, 1 month, then permanent
+MOD_LADDER_HOURS = (24, 48, 72, 120, 168, 504, 720)                 # escalating temporary holds; permanent bans are owner-only
 SITE_DAILY_TOKENS = _env_int0("SITE_DAILY_TOKENS", 0, 0, 2000000000)
 
 
@@ -290,6 +290,7 @@ SCHEMA = [
     "CREATE TABLE IF NOT EXISTS evil_violations (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, category VARCHAR(30) NOT NULL, severity VARCHAR(10) NOT NULL, source VARCHAR(10), snippet VARCHAR(200), action VARCHAR(12) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS evil_violations_user_idx ON evil_violations(user_id, created_at DESC)",
     "CREATE TABLE IF NOT EXISTS evil_tickets (id BIGSERIAL PRIMARY KEY, source VARCHAR(10) NOT NULL, user_id BIGINT REFERENCES evil_users(id) ON DELETE SET NULL, tg_chat_id BIGINT, name VARCHAR(80), category VARCHAR(20), message TEXT NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'open', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS evil_telegram_updates (update_id BIGINT PRIMARY KEY, received_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS evil_token_log (day DATE NOT NULL, model VARCHAR(80) NOT NULL, calls INTEGER NOT NULL DEFAULT 0, prompt_tokens BIGINT NOT NULL DEFAULT 0, completion_tokens BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (day, model))",
     "CREATE TABLE IF NOT EXISTS evil_conv_docs (conversation_id UUID PRIMARY KEY REFERENCES evil_conversations(id) ON DELETE CASCADE, user_id BIGINT NOT NULL, content TEXT NOT NULL, read_pos INTEGER NOT NULL DEFAULT 0, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS evil_coupons (id BIGSERIAL PRIMARY KEY, code VARCHAR(32) UNIQUE NOT NULL, discount_type VARCHAR(12) NOT NULL, discount_value NUMERIC(12,2) NOT NULL, applicable_plan VARCHAR(32), max_uses INTEGER, uses INTEGER NOT NULL DEFAULT 0, expires_at TIMESTAMPTZ, active BOOLEAN NOT NULL DEFAULT TRUE, created_by BIGINT REFERENCES evil_users(id), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
@@ -4904,12 +4905,14 @@ def _suspend(uid, hours, reason):
     else: q_run("UPDATE evil_users SET is_suspended=TRUE, suspended_until=NULL, suspend_reason=%s, session_version=COALESCE(session_version,0)+1 WHERE id=%s AND is_admin=FALSE", (reason[:120], uid))
 
 
-def _unsuspend(uid): q_run("UPDATE evil_users SET is_suspended=FALSE, suspended_until=NULL, suspend_reason=NULL WHERE id=%s", (uid,))
+def _unsuspend(uid):
+    """Only lift restrictions from ordinary accounts; never alter an admin account."""
+    return q_run("UPDATE evil_users SET is_suspended=FALSE, suspended_until=NULL, suspend_reason=NULL WHERE id=%s AND is_admin=FALSE", (uid,))
 
 
 def moderate_text(u, text, source="chat"):
     """Checks one message. Returns None when it is fine, or {"message", "suspended"} when it was blocked (the message is NOT sent to the AI).
-    Ladder (each suspension moves one step up): 24h, 2d, 3d, 5d, 1 week, 3 weeks, 1 month, then permanent. A first mild jailbreak attempt is a warning."""
+    Ladder (each suspension moves one step up): 24h, 2d, 3d, 5d, 1 week, 3 weeks, then up to 1 month. Permanent bans require an owner action. A first mild jailbreak attempt is a warning."""
     if not MOD_ENABLED or not text: return None
     hit = detect_violation(text)
     if not hit: return None
@@ -4924,11 +4927,14 @@ def moderate_text(u, text, source="chat"):
     prev = q_one(f"SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE action IN ('suspended','permanent')) AS p FROM evil_violations WHERE user_id=%s {decay}", (uid,))
     n_prev, p_prev = int(prev["n"]), int(prev["p"])
     hours = None
-    if sev == "permanent": action = "permanent"
-    elif sev == "critical": action, hours = "suspended", 720   # held for a month and sent to you to confirm, because a pattern can be wrong
-    elif sev == "light" and MOD_WARN_FIRST and n_prev == 0: action = "warning"
-    elif p_prev >= len(MOD_LADDER_HOURS): action = "permanent"
-    else: action, hours = "suspended", MOD_LADDER_HOURS[p_prev]
+    # Automatic moderation may warn or temporarily suspend only. Permanent bans
+    # require an explicit owner action in Telegram or the admin dashboard.
+    if sev in ("permanent", "critical"):
+        action, hours = "suspended", 720  # one-month hold for owner review
+    elif sev == "light" and MOD_WARN_FIRST and n_prev == 0:
+        action = "warning"
+    else:
+        action, hours = "suspended", MOD_LADDER_HOURS[min(p_prev, len(MOD_LADDER_HOURS) - 1)]
     snippet = " ".join(str(text).split())[:160]
     try:
         q_run("INSERT INTO evil_violations(user_id,category,severity,source,snippet,action) VALUES (%s,%s,%s,%s,%s,%s)", (uid, cat, sev, source, snippet, action))
@@ -4943,7 +4949,7 @@ def moderate_text(u, text, source="chat"):
     else:
         msg = f"Your account has been suspended for {_dur_label(hours)} for {label}. You can sign in again after that." + help_
     head = {"warning": "⚠️ Warning", "suspended": f"🚫 Suspended {_dur_label(hours or 0)}", "permanent": "⛔ PERMANENT ban"}[action]
-    if sev == "critical": head += " (needs your review)"
+    if sev in ("critical", "permanent"): head += " (temporary hold; owner review required)"
     buttons = [[{"text": "✅ Unban", "callback_data": f"unban:{uid}"}, {"text": "⛔ Permanent ban", "callback_data": f"perm:{uid}"}], [{"text": "📜 History", "callback_data": f"log:{uid}"}]]
     tg_owner(f"{head}\nUser: {u.get('username')} (id {uid})\nWhy: {label}\nWhere: {source}\nMessage: {snippet}", buttons)
     return {"message": msg, "suspended": action != "warning"}
@@ -4990,15 +4996,37 @@ def _tg_callback(cb):
     chat_id = ((cb.get("message") or {}).get("chat") or {}).get("id")
     act, _, rid = (cb.get("data") or "").partition(":")
     if not rid.isdigit() or not chat_id: return
-    uid = int(rid); row = q_one("SELECT username FROM evil_users WHERE id=%s", (uid,))
+    uid = int(rid); row = q_one("SELECT username, is_admin FROM evil_users WHERE id=%s", (uid,))
     if not row: tg_send(chat_id, "That account no longer exists."); return
-    if act == "unban": _unsuspend(uid); audit("telegram", "unsuspend", f"user {uid}"); tg_send(chat_id, f"✅ {row['username']} is unbanned.")
-    elif act == "perm": _suspend(uid, None, "repeated or serious rule breaking"); audit("telegram", "suspend", f"user {uid} permanent"); tg_send(chat_id, f"⛔ {row['username']} is permanently banned.")
+    if row["is_admin"]:
+        tg_send(chat_id, "I will never suspend or ban an admin account."); return
+    if act == "unban":
+        _unsuspend(uid); audit("telegram", "unsuspend", f"user {uid}")
+        tg_send(chat_id, f"✅ Restriction removed for {row['username']}.")
+    elif act == "perm":
+        _suspend(uid, None, "repeated or serious rule breaking"); audit("telegram", "suspend", f"user {uid} permanent")
+        tg_send(chat_id, f"⛔ {row['username']} is permanently banned.")
     elif act == "log": tg_send(chat_id, f"History for {row['username']}:\n{_history_text(uid)}")
 
 
-OWNER_HELP = ("Commands:\n/ban username [reason]  permanent ban\n/suspend username days [reason]\n/unban username\n/strikes username\n/lookup username\n/tickets  open messages\n/close ticket_number\n/stats\n"
-              "To answer a message, reply to its notification in this chat.")
+OWNER_HELP = ("Owner commands:\n"
+              "/ban username [reason] — permanent VYRA account ban\n"
+              "/suspend username 24h|7d [reason] — temporary suspension (or days as a number)\n"
+              "/unban username — remove a suspension/ban\n"
+              "/strikes username — moderation history\n"
+              "/lookup username — account status\n"
+              "/tickets — open support tickets\n"
+              "/reports — open user reports\n"
+              "/users — recent accounts\n"
+              "/close ticket_number — close a ticket\n"
+              "/stats — site usage\n\n"
+              "Reply directly to a #T ticket notification to send your answer to that user.")
+
+
+def _ticket_notice(tid, name, tg_id, category, text):
+    """Notify the owner while keeping the reply-to-ticket workflow consistent."""
+    label = {"report": "🚩 USER REPORT", "appeal": "📝 ACCOUNT APPEAL", "telegram": "📩 SUPPORT MESSAGE"}.get(category, "📩 SUPPORT")
+    tg_owner(f"{label} #T{tid}\nFrom: {name} (Telegram id {tg_id})\nCategory: {category}\n\n{text[:1500]}\n\nReply to this message to answer.")
 
 
 def _tg_owner_message(msg, text, chat_id):
@@ -5007,31 +5035,67 @@ def _tg_owner_message(msg, text, chat_id):
     if m and text and not text.startswith("/"):
         t = q_one("SELECT id, tg_chat_id, user_id FROM evil_tickets WHERE id=%s", (int(m.group(1)),))
         if not t: tg_send(chat_id, "I can't find that ticket."); return
-        if t["tg_chat_id"]: tg_send(t["tg_chat_id"], f"Reply from {BRAND} support:\n\n{text[:3000]}")
-        elif t["user_id"]: q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (t["user_id"], f"Reply from support: {text[:900]}"))
-        q_run("UPDATE evil_tickets SET status='answered' WHERE id=%s", (t["id"],)); tg_send(chat_id, f"✅ Sent to ticket #{t['id']}."); return
-    if not text.startswith("/"): tg_send(chat_id, "Reply to a ticket message to answer it, or send /help."); return
+        if t["tg_chat_id"]:
+            tg_send(t["tg_chat_id"], f"Reply from {BRAND} support:\n\n{text[:3000]}")
+        elif t["user_id"]:
+            q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (t["user_id"], f"Reply from support: {text[:900]}"))
+        q_run("UPDATE evil_tickets SET status='answered' WHERE id=%s", (t["id"],))
+        audit("telegram", "ticket_reply", f"ticket {t['id']}")
+        tg_send(chat_id, f"✅ Sent to ticket #{t['id']}."); return
+    if not text.startswith("/"):
+        tg_send(chat_id, "Reply to a #T ticket notification to answer it, or send /help."); return
     cmd, _, rest = text.partition(" "); cmd = cmd.split("@")[0].lower(); args = rest.split()
     if cmd in ("/start", "/help"): tg_send(chat_id, OWNER_HELP); return
     if cmd == "/tickets":
         rows = q_all("SELECT id, name, category, LEFT(message, 70) AS m FROM evil_tickets WHERE status='open' ORDER BY id DESC LIMIT 10")
         tg_send(chat_id, "\n".join(f"#T{r['id']} {r['name']} [{r['category']}] {r['m']}" for r in rows) or "No open tickets."); return
+    if cmd == "/reports":
+        rows = q_all("SELECT id, name, LEFT(message, 160) AS m FROM evil_tickets WHERE status='open' AND category='report' ORDER BY id DESC LIMIT 10")
+        tg_send(chat_id, "\n".join(f"#T{r['id']} {r['name']}: {r['m']}" for r in rows) or "No open reports."); return
+    if cmd == "/users":
+        rows = q_all("SELECT username, id, is_suspended FROM evil_users WHERE is_admin=FALSE ORDER BY created_at DESC LIMIT 10")
+        tg_send(chat_id, "\n".join(f"{r['username']} (ID {r['id']}) · {'suspended' if r['is_suspended'] else 'active'}" for r in rows) or "No accounts found."); return
     if cmd == "/close" and args and args[0].lstrip("#T").isdigit():
-        q_run("UPDATE evil_tickets SET status='closed' WHERE id=%s", (int(args[0].lstrip("#T")),)); tg_send(chat_id, "Closed."); return
+        tid = int(args[0].lstrip("#T"))
+        q_run("UPDATE evil_tickets SET status='closed' WHERE id=%s", (tid,))
+        audit("telegram", "ticket_close", f"ticket {tid}")
+        tg_send(chat_id, f"Ticket #{tid} closed."); return
     if cmd == "/stats":
         n = q_one("SELECT COUNT(*) AS n FROM evil_users")["n"]; site = q_one(f"SELECT used FROM evil_site_budget WHERE day={TODAY}")
-        tg_send(chat_id, f"Users: {n}\nSite messages today: {int(site['used']) if site else 0} / {SITE_DAILY_MESSAGES or 'no cap'}\nTokens today: {tokens_used_today():,}"); return
-    if cmd in ("/ban", "/suspend", "/unban", "/strikes", "/lookup"):
-        if not args: tg_send(chat_id, "Usage: " + OWNER_HELP.split("\n")[1 if cmd == "/ban" else 2 if cmd == "/suspend" else 3 if cmd == "/unban" else 4 if cmd == "/strikes" else 5]); return
+        reports = q_one("SELECT COUNT(*) AS n FROM evil_tickets WHERE status='open' AND category='report'")["n"]
+        tg_send(chat_id, f"Users: {n}\nOpen reports: {reports}\nSite messages today: {int(site['used']) if site else 0} / {SITE_DAILY_MESSAGES or 'no cap'}\nTokens today: {tokens_used_today():,}"); return
+    if cmd in ("/ban", "/suspend", "/unban", "/unsuspend", "/strikes", "/lookup"):
+        if not args:
+            tg_send(chat_id, "Usage: " + ("/suspend username 24h|7d [reason]" if cmd == "/suspend" else f"{cmd} username [reason]")); return
         row = _find_user(args[0])
         if not row: tg_send(chat_id, "No account with that username."); return
-        if row["is_admin"] and cmd in ("/ban", "/suspend"): tg_send(chat_id, "I won't suspend an admin account."); return
-        if cmd == "/ban": _suspend(row["id"], None, " ".join(args[1:]) or "banned by the owner"); audit("telegram", "suspend", f"user {row['id']} permanent"); tg_send(chat_id, f"⛔ {row['username']} is permanently banned.")
+        if row["is_admin"] and cmd in ("/ban", "/suspend"):
+            tg_send(chat_id, "I won't suspend or ban an admin account."); return
+        if cmd == "/ban":
+            reason = " ".join(args[1:]) or "banned by the owner"
+            _suspend(row["id"], None, reason); audit("telegram", "permanent_ban", f"user {row['id']}: {reason[:100]}")
+            tg_send(chat_id, f"⛔ {row['username']} is permanently banned.")
         elif cmd == "/suspend":
-            if len(args) < 2 or not args[1].isdigit() or not 0 < int(args[1]) <= 365: tg_send(chat_id, "Usage: /suspend username days [reason] (1 to 365 days)"); return
-            _suspend(row["id"], int(args[1]) * 24, " ".join(args[2:]) or "suspended by the owner"); audit("telegram", "suspend", f"user {row['id']} {args[1]}d"); tg_send(chat_id, f"🚫 {row['username']} is suspended for {args[1]} day(s).")
-        elif cmd == "/unban": _unsuspend(row["id"]); audit("telegram", "unsuspend", f"user {row['id']}"); tg_send(chat_id, f"✅ {row['username']} is unbanned.")
-        elif cmd == "/strikes": tg_send(chat_id, f"Strikes for {row['username']}:\n{_history_text(row['id'])}")
+            if len(args) < 2:
+                tg_send(chat_id, "Usage: /suspend username 24h|7d [reason] (maximum 365 days)"); return
+            match = re.fullmatch(r"(\d+)([hd])", args[1].lower())
+            if match:
+                amount, unit = int(match.group(1)), match.group(2)
+                hours = amount if unit == "h" else amount * 24
+            elif args[1].isdigit():  # backward-compatible: plain number means days
+                hours = int(args[1]) * 24
+            else:
+                tg_send(chat_id, "Use a duration like 12h, 24h, 7d, or a number of days."); return
+            if not 0 < hours <= 8760:
+                tg_send(chat_id, "Suspension must be between 1 hour and 365 days."); return
+            reason = " ".join(args[2:]) or "suspended by the owner"
+            _suspend(row["id"], hours, reason); audit("telegram", "temporary_suspend", f"user {row['id']} {hours}h: {reason[:100]}")
+            tg_send(chat_id, f"🚫 {row['username']} suspended for {_dur_label(hours)}.")
+        elif cmd in ("/unban", "/unsuspend"):
+            _unsuspend(row["id"]); audit("telegram", "unsuspend", f"user {row['id']}")
+            tg_send(chat_id, f"✅ Restriction removed for {row['username']}.")
+        elif cmd == "/strikes":
+            tg_send(chat_id, f"Strikes for {row['username']}:\n{_history_text(row['id'])}")
         else:
             state = "permanently suspended" if row["is_suspended"] and not row["suspended_until"] else (f"suspended until {row['suspended_until']:%d %b %Y %H:%M}" if row["is_suspended"] else "active")
             tg_send(chat_id, f"{row['username']} (id {row['id']})\nPlan: {row['plan']}\nStatus: {state}\nJoined: {row['created_at']:%d %b %Y}")
@@ -5040,24 +5104,74 @@ def _tg_owner_message(msg, text, chat_id):
 
 
 def _tg_user_message(msg, text, chat_id, frm):
-    if text.startswith(("/start", "/help")):
-        tg_send(chat_id, f"Hi! This is the {BRAND} support bot.\n\nSend me your message and I will pass it to the team. If you have an account, include your username so we can find it. If your account was suspended and you think that is a mistake, tell us here.\n\nPlease never send passwords or card numbers."); return
-    if not text and not (msg.get("photo") or msg.get("document")): tg_send(chat_id, "Please send your message as text."); return
-    if not rate_limit(f"tgdm:{chat_id}", 6, 3600): tg_send(chat_id, "You have sent a lot of messages. Please wait a little, we will reply as soon as we can."); return
-    name = ("@" + frm["username"]) if frm.get("username") else (frm.get("first_name") or str(frm.get("id")))
-    tid = new_ticket("telegram", None, chat_id, name, "telegram", text or "(photo or file)")
-    if msg.get("photo") or msg.get("document"): tg_call("copyMessage", {"chat_id": TELEGRAM_OWNER_ID, "from_chat_id": chat_id, "message_id": msg.get("message_id")})
-    tg_owner(f"📩 #T{tid} from {name} (Telegram id {frm.get('id')})\n\n{(text or '(photo or file, shown above)')[:1500]}\n\nReply to this message to answer.")
+    first_name = (frm.get("first_name") or "").strip()
+    name = ("@" + frm["username"]) if frm.get("username") else (first_name or str(frm.get("id")))
+    command, _, payload = text.partition(" ")
+    command = command.split("@")[0].lower()
+
+    if command in ("/start", "/help"):
+        tg_send(chat_id, f"Welcome to {BRAND} support 👋\n\nI can pass a message to the team, accept a report, or help you appeal an account restriction.\n\n/message your message — contact support\n/report @username reason — report a VYRA account or behaviour\n/appeal your explanation — appeal a restriction\n/rules — community and account rules\n/id — show your Telegram ID\n\nWe review reports before taking action. Please don't send passwords, OTPs, payment card details, or private information about other people.")
+        return
+    if command == "/rules":
+        tg_send(chat_id, f"{BRAND} rules:\n• Be respectful; don't harass or threaten people.\n• Don't use VYRA to facilitate scams, fraud, account theft, or malicious abuse.\n• Don't submit sexual content involving minors.\n• Don't spam support or send sensitive credentials.\n\nReports are reviewed by the owner. A report alone does not automatically prove a violation.")
+        return
+    if command == "/id":
+        tg_send(chat_id, f"Your Telegram ID is {frm.get('id')}."); return
+
+    if command in ("/message", "/appeal", "/report"):
+        if not payload.strip():
+            usage = {"/message": "/message your question or message", "/appeal": "/appeal explain why you believe the restriction is wrong", "/report": "/report @username describe the concern"}
+            tg_send(chat_id, "Please add a message.\nUsage: " + usage[command]); return
+        if not rate_limit(f"tgcmd:{command}:{chat_id}", 3 if command != "/message" else 6, 3600):
+            tg_send(chat_id, "You've sent several messages recently. Please wait a while before sending another."); return
+        content = payload.strip()[:1500]
+        category = {"/message": "telegram", "/appeal": "appeal", "/report": "report"}[command]
+        if command == "/report":
+            match = re.match(r"^(@?[A-Za-z0-9_]{3,40})\s+(.+)$", content, re.S)
+            if not match:
+                tg_send(chat_id, "Use: /report @username describe the concern."); return
+            target, reason = match.group(1).lstrip("@"), match.group(2).strip()
+            if target.lower() == (frm.get("username") or "").lower():
+                tg_send(chat_id, "You can't report your own username."); return
+            content = f"Reported account/handle: @{target}\nReport details: {reason[:1200]}"
+        elif command == "/appeal":
+            content = f"Account appeal from Telegram ID {frm.get('id')}:\n{content}"
+        tid = new_ticket("telegram", None, chat_id, name, category, content)
+        audit("telegram_user", "ticket_" + category, f"ticket {tid}; telegram id {frm.get('id')}")
+        _ticket_notice(tid, name, frm.get("id"), category, content)
+        tg_send(chat_id, f"Thanks. Your {('report' if command == '/report' else 'appeal' if command == '/appeal' else 'message')} was sent as ticket #{tid}. The team will review it.")
+        return
+
+    if text.startswith("/"):
+        tg_send(chat_id, "I don't recognize that command. Send /help to see what I can do."); return
+    if not text and not (msg.get("photo") or msg.get("document")):
+        tg_send(chat_id, "Please send a text message, or use /message your message."); return
+    if not rate_limit(f"tgdm:{chat_id}", 6, 3600):
+        tg_send(chat_id, "You have sent a lot of messages. Please wait a little, we will reply as soon as we can."); return
+    content = text or "(photo or file)"
+    tid = new_ticket("telegram", None, chat_id, name, "telegram", content)
+    audit("telegram_user", "ticket_telegram", f"ticket {tid}; telegram id {frm.get('id')}")
+    if msg.get("photo") or msg.get("document"):
+        tg_call("copyMessage", {"chat_id": TELEGRAM_OWNER_ID, "from_chat_id": chat_id, "message_id": msg.get("message_id")})
+    _ticket_notice(tid, name, frm.get("id"), "telegram", content)
     tg_send(chat_id, f"Thanks, your message was sent (ticket #{tid}). We will reply here.")
 
 
 def handle_telegram_update(upd):
-    if upd.get("callback_query"): return _tg_callback(upd["callback_query"])
-    msg = upd.get("message") or {}; chat = msg.get("chat") or {}
-    if chat.get("type") != "private": return
-    chat_id = chat.get("id"); frm = msg.get("from") or {}; text = (msg.get("text") or msg.get("caption") or "").strip()
-    if text.startswith("/id"): tg_send(chat_id, f"Your Telegram id is {frm.get('id')}"); return
-    if TELEGRAM_OWNER_ID and str(frm.get("id")) == TELEGRAM_OWNER_ID: return _tg_owner_message(msg, text, chat_id)
+    if upd.get("callback_query"):
+        return _tg_callback(upd["callback_query"])
+    msg = upd.get("message") or {}
+    chat = msg.get("chat") or {}
+    if chat.get("type") != "private":
+        return
+    chat_id = chat.get("id")
+    frm = msg.get("from") or {}
+    text = (msg.get("text") or msg.get("caption") or "").strip()
+    if text.split(" ", 1)[0].split("@")[0].lower() == "/id":
+        tg_send(chat_id, f"Your Telegram ID is {frm.get('id')}.")
+        return
+    if TELEGRAM_OWNER_ID and str(frm.get("id")) == TELEGRAM_OWNER_ID:
+        return _tg_owner_message(msg, text, chat_id)
     return _tg_user_message(msg, text, chat_id, frm)
 
 
@@ -5066,8 +5180,16 @@ def telegram_webhook(secret):
     try: ok = bool(TELEGRAM_WEBHOOK_SECRET) and hmac.compare_digest(secret, TELEGRAM_WEBHOOK_SECRET) and hmac.compare_digest(request.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), TELEGRAM_WEBHOOK_SECRET)
     except TypeError: ok = False
     if not ok: return "", 403
-    try: handle_telegram_update(request.get_json(silent=True) or {})
-    except Exception: log.exception("telegram update failed")
+    try:
+        update = request.get_json(silent=True) or {}
+        update_id = update.get("update_id")
+        if update_id is not None:
+            seen = q_one("INSERT INTO evil_telegram_updates(update_id) VALUES (%s) ON CONFLICT DO NOTHING RETURNING update_id", (int(update_id),))
+            if not seen:
+                return "ok", 200
+        handle_telegram_update(update)
+    except Exception:
+        log.exception("telegram update failed")
     return "ok", 200
 
 
@@ -5078,9 +5200,9 @@ def admin_telegram_setup():
     if not (TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET): return err("Add TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET in Render first, then redeploy.", 400)
     base = SITE_URL or request.url_root.rstrip("/")
     hook = tg_call("setWebhook", {"url": f"{base}/api/telegram/webhook/{TELEGRAM_WEBHOOK_SECRET}", "secret_token": TELEGRAM_WEBHOOK_SECRET, "allowed_updates": ["message", "callback_query"], "drop_pending_updates": True})
-    tg_call("setMyCommands", {"commands": [{"command": "start", "description": "Contact support"}, {"command": "help", "description": "How this bot works"}, {"command": "id", "description": "Show your Telegram id"}]})
+    tg_call("setMyCommands", {"commands": [{"command": "start", "description": "Welcome and help"}, {"command": "help", "description": "How this bot works"}, {"command": "message", "description": "Send a message to support"}, {"command": "report", "description": "Report a concern"}, {"command": "appeal", "description": "Appeal an account restriction"}, {"command": "rules", "description": "Read VYRA rules"}, {"command": "id", "description": "Show your Telegram id"}]})
     if TELEGRAM_OWNER_ID.isdigit():
-        tg_call("setMyCommands", {"scope": {"type": "chat", "chat_id": int(TELEGRAM_OWNER_ID)}, "commands": [{"command": c, "description": d} for c, d in (("help", "Owner commands"), ("tickets", "Open messages"), ("stats", "Site numbers"), ("ban", "Permanent ban"), ("suspend", "Suspend for days"), ("unban", "Lift a ban"), ("strikes", "Strike history"), ("lookup", "Account status"), ("close", "Close a ticket"))]})
+        tg_call("setMyCommands", {"scope": {"type": "chat", "chat_id": int(TELEGRAM_OWNER_ID)}, "commands": [{"command": c, "description": d} for c, d in (("help", "Owner commands"), ("tickets", "Open messages"), ("reports", "Open user reports"), ("users", "Recent accounts"), ("stats", "Site numbers"), ("ban", "Permanent ban"), ("suspend", "Temporary suspension"), ("unban", "Lift a ban"), ("strikes", "Strike history"), ("lookup", "Account status"), ("close", "Close a ticket"))]})
     info = (tg_call("getWebhookInfo") or {}).get("result") or {}; me = (tg_call("getMe") or {}).get("result") or {}
     return jsonify({"ok": bool((hook or {}).get("ok")), "bot": me.get("username"), "ownerIdSet": bool(TELEGRAM_OWNER_ID), "pendingUpdates": info.get("pending_update_count"), "lastError": info.get("last_error_message"), "telegram": (hook or {}).get("description")})
 
