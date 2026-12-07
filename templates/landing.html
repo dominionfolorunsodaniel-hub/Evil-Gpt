@@ -93,7 +93,7 @@
     {% endif %}
   </section>
 
-  <footer class="l-foot"><span>© {{ brand }}</span><span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/changelog">What's new</a></span></footer>
+  <footer class="l-foot"><span>© {{ brand }}</span><span><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/changelog">What's new</a>{% if support_telegram %}<a href="{{ support_telegram }}" rel="noopener">Contact</a>{% endif %}</span></footer>
 </div>
 <script src="{{ url_for('static', filename='pwa.js') }}"></script>
 <script src="{{ url_for('static', filename='landing.js') }}"></script>
