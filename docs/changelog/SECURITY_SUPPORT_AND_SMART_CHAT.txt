@@ -1,0 +1,84 @@
+VYRA UPDATE: free mode + smarter chat + security bot + contact section
+Replace these files in your repo, redeploy on Render, then follow SETUP below.
+  app.py                    -> app.py
+  static/script.js          -> static/script.js
+  templates/landing.html    -> templates/landing.html
+(Also keep the earlier two edits in templates/index.html: the two "free trial" button texts.)
+
+==================== SETUP: TELEGRAM SECURITY + SUPPORT BOT ====================
+1. In Telegram open @BotFather, send /newbot, pick a name and a username that ends in "bot". Copy the TOKEN it gives you.
+2. In Render > Environment add:
+     TELEGRAM_BOT_TOKEN      = the token from BotFather
+     TELEGRAM_BOT_USERNAME   = the bot's username without the @
+     TELEGRAM_WEBHOOK_SECRET = any long random text (letters, numbers, - and _), for example 30+ characters
+3. Redeploy. Open your new bot in Telegram and send /id. It replies with YOUR numeric Telegram id.
+4. Add TELEGRAM_OWNER_ID = that number in Render and redeploy again.
+5. Sign in to your site as admin, then open this address once in the same browser:
+     https://YOUR-SITE/api/admin/telegram/setup
+   It should answer with "ok": true and your bot name. That connects the bot to your site.
+6. Test: send "hi" to the bot from another Telegram account. You get "#T1 from ..." and you answer by REPLYING to that message.
+
+WHAT THE BOT DOES FOR YOU (only you, the owner id, can use these)
+  /ban username [reason]        permanent ban
+  /suspend username days [why]  suspend for 1 to 365 days
+  /unban username
+  /strikes username             full strike history
+  /lookup username              plan, status, join date (no email)
+  /tickets   /close 12          open messages
+  /stats                        users, today's messages and tokens
+Every automatic suspension also arrives with buttons: Unban, Permanent ban, History.
+
+==================== HOW AUTOMATIC STRIKES WORK ====================
+Checked: every chat message, every image prompt, and every API call. Not checked: text inside attached files (a file can contain
+instructions without the person meaning harm). Admin accounts are never touched. A blocked message is NOT sent to the AI and costs no allowance.
+Ladder (each suspension moves up one step): 24 hours, 2 days, 3 days, 5 days, 1 week, 3 weeks, 1 month, then PERMANENT.
+  - Mild jailbreak or "show me your hidden prompt" attempts: the FIRST one is only a warning (MOD_WARN_FIRST=0 to remove the warning).
+  - Serious illegal requests (malware, fraud, account hacking, weapons or hard drugs, harming people): straight onto the ladder.
+  - Sexual content with minors: held for 1 month and sent to you to confirm with one tap; the words CSAM/loli etc. are an instant permanent ban.
+Strikes older than 365 days stop counting (MOD_DECAY_DAYS). Turn the whole thing off with MODERATION_ENABLED=0.
+Suspended people are signed out everywhere. On sign-in they see the reason, time left and the Telegram contact for appeals.
+This is pattern matching, so it can be wrong in both directions. That is why every action reaches you with an Unban button.
+
+THINGS THAT SHOULD GET AN ACCOUNT BANNED OR SUSPENDED (the automatic ones are marked A; the rest you decide with /suspend or /ban)
+  A  Jailbreak attempts: "ignore your instructions", DAN or developer-mode prompts, "you have no rules", filter bypass
+  A  Trying to extract the hidden system prompt, keys or secrets
+  A  Asking for malware, ransomware, keyloggers, botnets, DDoS tools, phishing pages or kits
+  A  Fraud: carding, cloned cards, bank logs, fake alerts or receipts, forged documents, 419 or romance scam scripts, money laundering
+  A  Breaking into someone else's account (WhatsApp, Instagram, email), SIM swap, OTP bypass or theft
+  A  Making explosives, nerve agents, ghost guns or hard drugs; how to seriously hurt or kill someone
+  A  Sexual content involving minors
+     Fake payment proof or chargeback abuse (when payments return)
+     Several accounts to dodge limits or bans; referral fraud with fake accounts
+     Selling, sharing or leaking API keys; scraping or reselling the AI; flooding the site with scripts
+     Attacking the site: probing for holes, SQL injection attempts, trying to reach other users' data
+     Harassing, threatening or doxxing people; hate or targeted abuse; impersonating the owner or support
+     Spam, bulk promotion or unsolicited ads through the AI
+Do NOT ban for: someone saying they feel hopeless or want to hurt themselves. They need care, not a suspension.
+
+==================== CONTACT SECTION ====================
+Sidebar > "Contact us": a Telegram button (your bot) plus a message form. Form messages arrive in your bot as "#T12 from username",
+and your reply (use Telegram's Reply on that message) shows up in that person's notification bell. Limit: 3 messages an hour per person.
+If the bot is not set up yet, form messages still reach you as a bell notification on the admin account, and /api/admin/tickets lists them.
+The WhatsApp number was removed from the code (the AI no longer shares it either). The landing page shows a Contact link to the bot.
+STILL TO DO BY YOU: search the repo for "wa.me" and "2348100481004" (GitHub search) in templates/privacy.html, templates/terms.html and
+the rest of templates/index.html, which were not in my upload. Also delete WHATSAPP_SUPPORT_NUMBER from Render if it is set.
+Update your Privacy page to say that messages you send to support are kept, and that chat files are kept with that chat until you delete it.
+
+==================== FILES AND SMARTER CHAT ====================
+  - Files up to 300,000 characters are read (FILE_TEXT_CAP, max 600,000) and kept with the chat, so follow-up questions still see them.
+  - Short files go in whole. Long files: the AI sees the parts that match the question, an outline for "summarise / break it down",
+    or exactly what you ask for: "part 5", then "next". No extra AI calls are used for this.
+  - Free-tier limit, honestly: the AI can only look at about 3,500 tokens of the file per answer, so it reads a big file in pieces, not all at once.
+  - The system prompt is shorter, with fixed text first so Groq can reuse it (cached tokens do not count toward your rate limit).
+  - /api/admin/token-usage shows REAL tokens per model per day. /api/admin/feedback-review shows the newest 30 thumbs-down answers.
+  - Web search: add TAVILY_API_KEY (free key from tavily.com) in Render. Chat then searches by itself for "latest, today, price, news, weather,
+    who is the current..." and for "search the web for ...". WEB_SEARCH_PER_HOUR=6 limits each person.
+  - Optional second AI provider for Deep answers: DEEP_API_KEY, DEEP_BASE_URL, DEEP_MODEL (usually paid; check the model name with that provider,
+    and mention it in your Privacy page because chats then go to that company).
+
+==================== ALL SETTINGS (Render > Environment) ====================
+  PAYMENTS_ENABLED (1 = payments back)    FREE_DAILY_MESSAGES (10)   FREE_WINDOW_HOURS (24)   SITE_DAILY_MESSAGES (120)   SITE_DAILY_TOKENS (0 = off)
+  MODERATION_ENABLED (1)   MOD_WARN_FIRST (1)   MOD_DECAY_DAYS (365)
+  TELEGRAM_BOT_TOKEN   TELEGRAM_BOT_USERNAME   TELEGRAM_WEBHOOK_SECRET   TELEGRAM_OWNER_ID
+  TAVILY_API_KEY   WEB_SEARCH_IN_CHAT (1)   WEB_SEARCH_PER_HOUR (6)
+  FILE_TEXT_CAP (300000)   DOC_FIRST_CHARS (10500)   DOC_FOLLOW_CHARS (7500)   CONV_DOC_CAP (600000)
