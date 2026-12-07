@@ -245,7 +245,7 @@ setInterval(() => { // keeps the countdown fresh and refills the bar when the wi
 }, 30000);
 function planLabel() { const u = S.user; if (u.isAdmin) return "Infinity"; return u.trial ? "Free trial" : (S.plans[u.plan]?.name || "Free"); }
 async function refreshMe() {
-  const d = await api("/api/me"); S.user = d.user; S.usage = d.usage; S.images = d.images; S.plans = d.plans; S.paystack = d.paystack; S.paymentsEnabled = d.paymentsEnabled !== false; S.badges = d.badges;
+  const d = await api("/api/me"); S.user = d.user; S.usage = d.usage; S.images = d.images; S.plans = d.plans; S.paystack = d.paystack; S.paymentsEnabled = d.paymentsEnabled !== false; S.support = d.support || {}; S.badges = d.badges;
   S.windowHours = (d.billing && d.billing.windowHours) || 4; if (d.billing && d.billing.multipliers) Object.assign(BILLING_FACTORS, d.billing.multipliers); // one source of truth: the server
   const u = S.user, us = S.usage;
   $("news-dot").classList.toggle("hidden", !u.hasNewsUpdate);
@@ -1997,5 +1997,29 @@ $("admin-page").addEventListener("change", (e) => { if (e.target.id === "bg-aud"
       if (attempt === 3) { setNote("The server is slow to respond. Refresh in a moment, or sign in below.", "error"); return; }
       await new Promise((r) => setTimeout(r, 4000));
     }
+  }
+})();
+
+
+(function supportSection() {  // "Contact us" in the sidebar: Telegram bot link + a message form that reaches the owner
+  const links = document.querySelector(".side-links");
+  if (!links) return;
+  const a = document.createElement("a"); a.href = "#"; a.id = "contact-link"; a.textContent = "Contact us";
+  a.onclick = (e) => { e.preventDefault(); openContact(); };
+  links.appendChild(a);
+  function openContact() {
+    const tg = (S.support && S.support.telegram) || "";
+    $("generic-card").innerHTML = `<div class="modal-head"><h2>Contact us</h2><button class="icon-btn" data-close aria-label="Close">${ico("x")}</button></div>
+      <p class="muted tiny">We read every message. Replies show up in your notifications (the bell).</p>
+      ${tg ? `<a class="btn block" href="${esc(tg)}" target="_blank" rel="noopener" style="margin-bottom:10px">Message us on Telegram</a>` : ""}
+      <select class="select" id="sup-cat" style="max-width:none;width:100%"><option value="question">I have a question</option><option value="problem">Report a problem</option><option value="abuse">Report abuse or a security issue</option><option value="appeal">Appeal a suspension</option><option value="other">Something else</option></select>
+      <textarea class="input" id="sup-msg" rows="4" maxlength="1500" placeholder="Write your message" style="margin-top:8px"></textarea>
+      <button class="btn primary block" id="sup-send" style="margin-top:10px">Send message</button>`;
+    openModal("generic-modal");
+    $("sup-send").onclick = async () => {
+      const btn = $("sup-send");
+      try { setBtn(btn, true); await post("/api/support/message", { category: $("sup-cat").value, message: $("sup-msg").value }); closeModals(); toast("Message sent. We'll reply in your notifications."); }
+      catch (err) { toast(err.message, "error"); setBtn(btn, false, "Send message"); }
+    };
   }
 })();
