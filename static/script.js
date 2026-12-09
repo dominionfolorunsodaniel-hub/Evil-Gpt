@@ -1436,7 +1436,7 @@ function shrinkPhoto(file) {
 }
 if ($("photo-btn") && $("photo-input")) {
   $("photo-btn").onclick = () => { if (S.photoChat === false) return toast("Photo chat isn't switched on yet."); $("photo-input").click(); };
-  $("photo-input").onchange = async (e) => {
+  const onPhotoPicked = async (e) => {
     const f = e.target.files[0]; e.target.value = ""; if (!f) return;
     if (!/^image\//.test(f.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) return toast("Please choose a picture (JPG, PNG or WEBP).", "error");
     if (f.size > 25 * 1024 * 1024) return toast("That picture is too big. Try a smaller one.", "error");
@@ -1446,6 +1446,16 @@ if ($("photo-btn") && $("photo-input")) {
       const inp = $("message-input"); if (!inp.value) { inp.value = "Read this photo and help me with it. If it is a question, solve it step by step."; autosize(); } inp.focus();
     } catch (err) { toast("I couldn't read that picture. Try a different one.", "error"); }
   };
+  $("photo-input").onchange = onPhotoPicked;
+  if ($("camera-input")) $("camera-input").onchange = onPhotoPicked;
+  if ($("camera-btn") && $("camera-input")) $("camera-btn").onclick = () => { if (S.photoChat === false) return toast("Photo chat isn't switched on yet."); $("camera-input").click(); };
+}
+/* The "+" button opens the Add to chat sheet (camera, photos, files, my prompts, talk). */
+if ($("plus-btn") && $("plus-sheet")) {
+  const sheet = $("plus-sheet"), closeSheet = () => sheet.classList.add("hidden");
+  $("plus-btn").onclick = () => { sheet.classList.remove("hidden"); };
+  if ($("plus-close")) $("plus-close").onclick = closeSheet;
+  sheet.addEventListener("click", (e) => { if (e.target === sheet || e.target.closest(".sheet-item")) setTimeout(closeSheet, 0); });
 }
 
 /* Hands-free talk: listen, understand (Whisper), answer, speak, listen again. */

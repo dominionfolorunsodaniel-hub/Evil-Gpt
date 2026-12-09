@@ -648,3 +648,37 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .talk-line{margin:6px 0;min-height:1.2em;overflow-wrap:anywhere}
 .talk-actions{display:flex;gap:10px;justify-content:center;margin:12px 0}
 .talk-help{text-align:left;border:1px solid var(--bad);border-radius:14px;padding:12px;margin:10px 0;font-size:13.5px;line-height:1.45}
+
+/* ---- one composer on every screen: your text on top, buttons underneath (like Claude) ---- */
+.composer{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"text text text text" "plus . mic send";align-items:center;gap:2px 6px;padding:8px 8px 8px 10px;border-radius:24px}
+#chat-form textarea#message-input{grid-area:text;width:100%;min-width:0;min-height:44px;max-height:30vh;padding:8px 6px 6px}
+.composer #plus-btn{grid-area:plus;border:1px solid var(--line);border-radius:50%;width:38px;height:38px}
+.composer #mic-btn{grid-area:mic}
+.composer .send{grid-area:send}
+
+/* ---- "Add to chat" bottom sheet ---- */
+.modal.sheet{padding:0;place-items:end center}
+.sheet-card{width:min(100%,560px);max-height:85dvh;overflow:auto;background:var(--surface);border-radius:24px 24px 0 0;padding:10px 16px calc(18px + env(safe-area-inset-bottom));box-shadow:var(--shadow)}
+.sheet-grip{width:40px;height:4px;border-radius:4px;background:var(--line);margin:2px auto 8px}
+.sheet-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.sheet-head h2{flex:1;text-align:center;margin:0;font-size:18px}
+.sheet-spacer{width:42px;flex:none}
+.sheet-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.sheet-tile{display:grid;justify-items:center;gap:6px;padding:16px 6px;border:0;border-radius:16px;background:var(--raised);color:var(--text);font-size:13.5px;font-weight:600}
+.sheet-tile .em,.sheet-row .em{font-size:24px;line-height:1}
+.sheet-row{display:flex;align-items:center;gap:14px;width:100%;margin-top:10px;padding:13px 14px;border:0;border-radius:16px;background:var(--raised);color:var(--text);font-size:15px;font-weight:600;text-align:left}
+.sheet-row small{display:block;margin-top:2px;font-weight:400;font-size:12.5px;color:var(--muted)}
+.sheet-note{margin:12px 2px 0}
+
+/* ---- fit every screen: nothing may be wider than the phone, so nothing needs swiping sideways ---- */
+html,body{max-width:100%;overflow-x:hidden}
+.chat-scroll{overflow-x:hidden}
+.chat-col,.messages,.msg,.msg-body{min-width:0;max-width:100%}
+.msg-body img,.msg-body video,.msg-body svg,.msg-body canvas,.msg-body iframe{max-width:100%;height:auto}
+.msg-body pre,.code-block pre{max-width:100%;overflow-x:auto}
+.msg-body code.inline{overflow-wrap:anywhere}
+.msg-actions,.followups{flex-wrap:wrap;row-gap:4px}
+.msg-actions button.chip,.followups .chip{width:auto;flex:none;white-space:nowrap}
+.tools{flex-wrap:wrap;overflow:visible}
+.tools .seg{max-width:100%}
+@media(max-width:600px){.tools .seg{display:flex;width:100%}.tools .seg button{flex:1 1 0;justify-content:center;padding:7px 4px;min-width:0}}
