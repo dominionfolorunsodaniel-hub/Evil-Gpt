@@ -35,7 +35,7 @@
         <button type="button" class="toggle-pw" aria-label="Show password"><svg class="ico"><use href="#i-eye"/></svg></button></span>
       </label>
       <button class="btn primary block" style="margin-top:18px" type="submit">Sign in</button>
-      <div class="auth-foot"><button type="button" class="link-btn" id="to-forgot">Forgot password?</button><button type="button" class="link-btn" id="to-register">New here? Get a free trial</button></div>
+      <div class="auth-foot"><button type="button" class="link-btn" id="to-forgot">Forgot password?</button><button type="button" class="link-btn" id="to-register">New here? Create a free account</button></div>
     </form>
 
     <form id="register-form" class="hidden" autocomplete="on">
@@ -46,7 +46,7 @@
         <button type="button" class="toggle-pw" aria-label="Show password"><svg class="ico"><use href="#i-eye"/></svg></button></span>
       </label>
       <label class="field">Referral code (optional)<input class="input" id="reg-ref" autocapitalize="characters" maxlength="12" placeholder="Got a friend's code?"></label>
-      <button class="btn primary block" style="margin-top:18px" type="submit">Start my free trial</button>
+      <button class="btn primary block" style="margin-top:18px" type="submit">Create my free account</button>
       <p class="auth-legal">By creating an account you agree to our <a href="/terms" target="_blank" rel="noopener">Terms</a> and <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
     </form>
 
@@ -156,13 +156,16 @@
               <button type="button" id="mode-balanced" aria-pressed="false"><svg class="ico sm"><use href="#i-star"/></svg>Balanced</button>
               <button type="button" id="mode-deep" class="on" aria-pressed="true"><svg class="ico sm"><use href="#i-cpu"/></svg>Deep</button>
             </div>
-            <span id="file-chip" class="file-chip hidden"></span>
+            <span id="file-chip" class="file-chip hidden"></span><span id="photo-chip" class="file-chip hidden"></span>
           </div>
           <form id="chat-form" class="composer">
             <button type="button" id="attach-btn" class="icon-btn" aria-label="Attach a PDF, Word or Excel file" title="Attach a PDF, Word or Excel file"><svg class="ico"><use href="#i-paperclip"/></svg></button>
             <input type="file" id="file-input" class="hidden">
+            <button type="button" id="photo-btn" class="icon-btn" aria-label="Add a photo" title="Add a photo"><svg class="ico"><use href="#i-image"/></svg></button>
+            <input type="file" id="photo-input" accept="image/*" class="hidden">
             <button type="button" id="prompts-btn" class="icon-btn" aria-label="My prompts" title="My prompts"><svg class="ico"><use href="#i-star"/></svg></button>
             <button type="button" id="mic-btn" class="icon-btn hidden" aria-label="Speak your message" title="Speak your message"><svg class="ico"><use href="#i-mic"/></svg></button>
+            <button type="button" id="talk-btn" class="icon-btn hidden" aria-label="Talk hands-free" title="Talk hands-free"><svg class="ico"><use href="#i-volume"/></svg></button>
             <textarea id="message-input" rows="1" placeholder="Message {{ brand }}" aria-label="Message" maxlength="8000"></textarea>
             <button class="send" id="send-btn" type="submit" aria-label="Send">
               <svg class="ring" viewBox="0 0 54 54" id="usage-ring"><circle class="bg" cx="27" cy="27" r="24"/><circle class="fg" cx="27" cy="27" r="24" stroke-dasharray="150.8" stroke-dashoffset="0"/></svg>
@@ -387,7 +390,7 @@
     <!-- PLANS -->
     <section id="plans-page" class="page hidden">
       <div class="page-wrap">
-        <div class="page-head"><h2>Plans</h2><p>Choose Free or a paid plan. New accounts receive a one-time <span id="trial-days">7</span>-day free Trial with premium feature access.</p></div>
+        <div class="page-head"><h2>Plans</h2><p id="plans-sub">Choose Free or a paid plan. New accounts receive a one-time <span id="trial-days">7</span>-day free Trial with premium feature access.</p></div>
         <div class="card" style="margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
           <label for="billing-period" class="muted">Billing period</label>
           <select id="billing-period" class="input" style="max-width:220px"><option value="weekly">Weekly · 7 days</option><option value="monthly" selected>Monthly · 30 days</option><option value="annual">Annual · 365 days (2 months free)</option></select>
@@ -465,6 +468,18 @@
 <!-- GENERIC (admin proof, confirms) -->
 <div id="generic-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card wide" id="generic-card"></div></div>
 
+<div id="talk-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Hands-free voice chat">
+  <div class="modal-card talk-card">
+    <div class="modal-head"><h2>Talk to {{ brand }}</h2><button type="button" class="icon-btn" id="talk-close" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div>
+    <div id="talk-orb" class="talk-orb" data-state="idle" role="button" tabindex="0" aria-label="Start or stop talking"><svg class="ico"><use href="#i-mic"/></svg></div>
+    <p id="talk-status" class="talk-status" role="status">Tap Start, then just talk</p>
+    <p id="talk-heard" class="muted tiny talk-line"></p>
+    <p id="talk-said" class="talk-line"></p>
+    <div id="talk-help" class="talk-help hidden"></div>
+    <div class="talk-actions"><button type="button" class="btn" id="talk-skip">Skip answer</button><button type="button" class="btn primary" id="talk-main">Start</button></div>
+    <p class="muted tiny">Speak, then pause. {{ brand }} answers out loud and listens again. It uses your messages like normal chat.</p>
+  </div>
+</div>
 <script src="{{ url_for('static', filename='pwa.js') }}"></script>
 <script src="{{ url_for('static', filename='files.js') }}"></script>
 <script src="{{ url_for('static', filename='script.js') }}"></script>
