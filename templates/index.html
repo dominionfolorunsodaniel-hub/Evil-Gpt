@@ -159,18 +159,16 @@
             <span id="file-chip" class="file-chip hidden"></span><span id="photo-chip" class="file-chip hidden"></span>
           </div>
           <form id="chat-form" class="composer">
-            <button type="button" id="attach-btn" class="icon-btn" aria-label="Attach a PDF, Word or Excel file" title="Attach a PDF, Word or Excel file"><svg class="ico"><use href="#i-paperclip"/></svg></button>
-            <input type="file" id="file-input" class="hidden">
-            <button type="button" id="photo-btn" class="icon-btn" aria-label="Add a photo" title="Add a photo"><svg class="ico"><use href="#i-image"/></svg></button>
-            <input type="file" id="photo-input" accept="image/*" class="hidden">
-            <button type="button" id="prompts-btn" class="icon-btn" aria-label="My prompts" title="My prompts"><svg class="ico"><use href="#i-star"/></svg></button>
-            <button type="button" id="mic-btn" class="icon-btn hidden" aria-label="Speak your message" title="Speak your message"><svg class="ico"><use href="#i-mic"/></svg></button>
-            <button type="button" id="talk-btn" class="icon-btn hidden" aria-label="Talk hands-free" title="Talk hands-free"><svg class="ico"><use href="#i-volume"/></svg></button>
             <textarea id="message-input" rows="1" placeholder="Message {{ brand }}" aria-label="Message" maxlength="8000"></textarea>
+            <button type="button" id="plus-btn" class="icon-btn" aria-label="Add to chat" title="Add to chat"><svg class="ico"><use href="#i-plus"/></svg></button>
+            <button type="button" id="mic-btn" class="icon-btn hidden" aria-label="Speak your message" title="Speak your message"><svg class="ico"><use href="#i-mic"/></svg></button>
             <button class="send" id="send-btn" type="submit" aria-label="Send">
               <svg class="ring" viewBox="0 0 54 54" id="usage-ring"><circle class="bg" cx="27" cy="27" r="24"/><circle class="fg" cx="27" cy="27" r="24" stroke-dasharray="150.8" stroke-dashoffset="0"/></svg>
               <svg class="ico" id="send-icon"><use href="#i-arrow-up"/></svg>
             </button>
+            <input type="file" id="file-input" class="hidden">
+            <input type="file" id="photo-input" accept="image/*" class="hidden">
+            <input type="file" id="camera-input" accept="image/*" capture="environment" class="hidden">
           </form>
           <div class="composer-foot"><span id="usage-label">&nbsp;</span><span class="hint">Enter to send, Shift+Enter for a new line. AI can make mistakes.</span></div>
         </div>
@@ -468,6 +466,20 @@
 <!-- GENERIC (admin proof, confirms) -->
 <div id="generic-modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-card wide" id="generic-card"></div></div>
 
+<div id="plus-sheet" class="modal sheet hidden" role="dialog" aria-modal="true" aria-label="Add to chat">
+  <div class="sheet-card">
+    <div class="sheet-grip"></div>
+    <div class="sheet-head"><button type="button" class="icon-btn" id="plus-close" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button><h2>Add to chat</h2><span class="sheet-spacer"></span></div>
+    <div class="sheet-tiles">
+      <button type="button" class="sheet-tile sheet-item" id="camera-btn"><span class="em">&#128247;</span>Camera</button>
+      <button type="button" class="sheet-tile sheet-item" id="photo-btn"><span class="em">&#128444;&#65039;</span>Photos</button>
+      <button type="button" class="sheet-tile sheet-item" id="attach-btn"><span class="em">&#128206;</span>Files</button>
+    </div>
+    <button type="button" class="sheet-row sheet-item" id="prompts-btn"><span class="em">&#11088;</span><span>My prompts<small>Save and reuse your favourite prompts</small></span></button>
+    <button type="button" class="sheet-row sheet-item hidden" id="talk-btn"><span class="em">&#127897;&#65039;</span><span>Talk hands-free<small>Speak and hear the answer out loud</small></span></button>
+    <p class="muted tiny sheet-note">Photos: take a picture of homework, notes or a document and ask about it. Files: PDF, Word or Excel.</p>
+  </div>
+</div>
 <div id="talk-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Hands-free voice chat">
   <div class="modal-card talk-card">
     <div class="modal-head"><h2>Talk to {{ brand }}</h2><button type="button" class="icon-btn" id="talk-close" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div>

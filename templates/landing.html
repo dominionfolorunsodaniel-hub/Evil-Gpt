@@ -19,14 +19,14 @@
 <div class="wrap">
   <header class="l-nav">
     <a class="brand" href="/"><span class="mark"><svg class="ico"><use href="#i-v"/></svg></span>{{ brand }}</a>
-    <nav><a class="btn ghost sm" href="{{ start }}">Sign in</a><a class="btn primary sm" href="{{ start }}">Start free</a></nav>
+    <nav>{% if logged_in %}<a class="btn primary sm" href="/?login=1">Open chat</a>{% else %}<a class="btn ghost sm" href="{{ start }}">Sign in</a><a class="btn primary sm" href="{{ start }}">Start free</a>{% endif %}</nav>
   </header>
 
   <section class="hero">
     <div>
       <h1>Ask anything.<br>Make anything.</h1>
       <p class="lead">{{ brand }} answers questions, writes and fixes code, explains hard topics and turns your words into images. {% if payments_enabled %}Start free, pay in naira when you need more.{% else %}It is free to use right now, with a fair daily limit.{% endif %}</p>
-      <div class="cta"><a class="btn primary" href="{{ start }}">{{ 'Start your free trial' if payments_enabled else 'Start free' }}</a>{% if payments_enabled %}<a class="btn" href="#plans">See plans</a>{% endif %}</div>
+      <div class="cta"><a class="btn primary" href="{{ '/?login=1' if logged_in else start }}">{{ 'Open chat' if logged_in else ('Start your free trial' if payments_enabled else 'Start free') }}</a>{% if payments_enabled %}<a class="btn" href="#plans">See plans</a>{% endif %}</div>
       <small>{% if payments_enabled %}2 days of full access. No card needed.{% else %}Free to use. No card needed.{% endif %}</small>
       <p class="daily-fact" id="daily-fact"></p>
     </div>
@@ -81,7 +81,7 @@
         <h3>Free</h3>
         <div class="price">Free</div>
         <ul><li><svg class="ico"><use href="#i-check"/></svg>{{ '{:,}'.format(free_daily_messages or 10) }} messages every {{ window_hours }} hours</li><li><svg class="ico"><use href="#i-check"/></svg>{{ '{:,}'.format(plans['free'].daily_images) }} images a day</li><li><svg class="ico"><use href="#i-check"/></svg>Fast and Deep modes</li></ul>
-        <a class="btn primary" href="{{ start }}">Start free</a>
+        <a class="btn primary" href="{{ '/?login=1' if logged_in else start }}">{{ 'Open chat' if logged_in else 'Start free' }}</a>
       </div>
       <div class="plan">
         <h3>Paid plans</h3>
