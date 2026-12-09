@@ -635,3 +635,16 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 @keyframes stp{50%{opacity:.25}}
 .steps summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px}
 .steps summary::-webkit-details-marker{display:none}
+
+/* ---- photo chat + hands-free voice ---- */
+#photo-chip img{width:26px;height:26px;border-radius:6px;object-fit:cover}
+.talk-card{text-align:center}
+.talk-orb{width:132px;height:132px;margin:14px auto;border-radius:50%;display:grid;place-items:center;background:var(--brand-wash);border:2px solid var(--brand);color:var(--brand);cursor:pointer;transition:box-shadow .15s}
+.talk-orb .ico{width:44px;height:44px}
+.talk-orb[data-state=listening]{box-shadow:0 0 0 10px #a083ff33;animation:pulse 1.2s infinite}
+.talk-orb[data-state=thinking]{opacity:.7;animation:pulse .8s infinite}
+.talk-orb[data-state=speaking]{box-shadow:0 0 0 10px #4cc38a40}
+.talk-status{font-weight:600;margin:4px 0}
+.talk-line{margin:6px 0;min-height:1.2em;overflow-wrap:anywhere}
+.talk-actions{display:flex;gap:10px;justify-content:center;margin:12px 0}
+.talk-help{text-align:left;border:1px solid var(--bad);border-radius:14px;padding:12px;margin:10px 0;font-size:13.5px;line-height:1.45}

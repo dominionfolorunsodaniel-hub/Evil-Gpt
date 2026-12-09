@@ -245,7 +245,7 @@ setInterval(() => { // keeps the countdown fresh and refills the bar when the wi
 }, 30000);
 function planLabel() { const u = S.user; if (u.isAdmin) return "Infinity"; return u.trial ? "Free trial" : (S.plans[u.plan]?.name || "Free"); }
 async function refreshMe() {
-  const d = await api("/api/me"); S.user = d.user; S.usage = d.usage; S.images = d.images; S.plans = d.plans; S.paystack = d.paystack; S.paymentsEnabled = d.paymentsEnabled !== false; S.support = d.support || {}; S.badges = d.badges;
+  const d = await api("/api/me"); S.user = d.user; S.usage = d.usage; S.images = d.images; S.plans = d.plans; S.paystack = d.paystack; S.paymentsEnabled = d.paymentsEnabled !== false; S.photoChat = d.photoChat !== false; S.support = d.support || {}; S.badges = d.badges;
   S.windowHours = (d.billing && d.billing.windowHours) || 4; if (d.billing && d.billing.multipliers) Object.assign(BILLING_FACTORS, d.billing.multipliers); // one source of truth: the server
   const u = S.user, us = S.usage;
   $("news-dot").classList.toggle("hidden", !u.hasNewsUpdate);
@@ -819,16 +819,16 @@ async function send(text, opts = {}) {
   const truncateFromId = opts.truncateFromId || S.editFromId || null; S.editFromId = null;
   if (truncateFromId) { const i = S.msgs.findIndex((m) => m.id === truncateFromId); if (i >= 0) S.msgs = S.msgs.slice(0, i); }
   try { localStorage.removeItem(draftKey()); } catch (e) {}
-  const userMsg = { role: "user", content: text }; const ai = { role: "assistant", content: "", pending: true, mode: opts.modelType || (opts.improve ? "deep" : S.mode) }; let stopped = false;
+  const sentPhoto = S.photo || ""; const userMsg = { role: "user", content: sentPhoto ? "\u{1F4F7} " + text : text }; const ai = { role: "assistant", content: "", pending: true, mode: opts.modelType || (opts.improve ? "deep" : S.mode) }; let stopped = false;
   S.msgs.push(userMsg, ai); renderMessages(); toBottom();
   $("message-input").value = ""; autosize(); setBusy(true);
   const ctrl = new AbortController(); S.abort = ctrl; let idle = setTimeout(() => ctrl.abort("timeout"), 60000);
-  const fileText = S.fileText; clearFile();
+  const fileText = sentPhoto ? "" : S.fileText; clearFile(); clearPhoto();
   let started = false, failed = null, raf = 0, chatFull = false; const body = ai.el.querySelector(".msg-body");
   const paint = () => { raf = 0; const stick = nearBottom(); body.innerHTML = md(ai.content); if (stick) toBottom(); };
   try {
     const res = await fetch("/ask/stream", { method: "POST", credentials: "same-origin", signal: ctrl.signal, headers: { "Content-Type": "application/json", "X-Requested-With": "vyra" },
-      body: JSON.stringify({ rid: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)), question: text, conversationId: S.conv, persona: $("persona-select").value, language: $("lang-select").value, modelType: opts.modelType || (opts.improve ? "deep" : S.mode), improve: !!opts.improve, device: deviceInfo(), temperature: $("temp-slider").value, truncateFromId, fileText, length: opts.length || S.length, tone: S.tone, eli5: S.eli5, projectId: S.projectId, useMemory: S.memoryOn, styleId: S.styleId || null }) });
+      body: JSON.stringify({ rid: (window.crypto && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2)), question: text, conversationId: S.conv, persona: $("persona-select").value, language: $("lang-select").value, modelType: opts.modelType || (opts.improve ? "deep" : S.mode), improve: !!opts.improve, device: deviceInfo(), temperature: $("temp-slider").value, truncateFromId, fileText, length: opts.length || S.length, tone: S.tone, eli5: S.eli5, projectId: S.projectId, useMemory: S.memoryOn, styleId: S.styleId || null, image: sentPhoto || undefined, voice: !!opts.voice }) });
     if (!res.ok) { const d = await res.json().catch(() => ({})); const err = new Error(d.error || "Something went wrong. Please try again."); err.data = d; throw err; }
     const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "";
     while (true) {
@@ -856,7 +856,7 @@ async function send(text, opts = {}) {
     if (wasNew) S.conv = null; // the server removes an empty chat whose first answer failed
     S.msgs = S.msgs.slice(0, -1); renderMessages();
     const last = S.msgs[S.msgs.length - 1]; if (last) last.el.insertAdjacentHTML("beforeend", `<div class="msg-error">${ico("x", "sm")}<span>${esc(failed)}</span>${chatFull ? `<button type="button" class="btn sm" data-continue>Continue in a new chat</button>` : `<button type="button" class="btn sm" data-retry>Try again</button>`}</div>`);
-    S.lastFailed = text; S.msgs = S.msgs.slice(0, -1); // the failed question isn't saved on the server, so retry re-sends it
+    S.lastFailed = text; if (sentPhoto && !S.photo) { S.photo = sentPhoto; renderPhotoChip(); } S.msgs = S.msgs.slice(0, -1); // the failed question isn't saved on the server, so retry re-sends it
     if (last) last.el.dataset.failed = "1";
   } else { if (failed) toast(failed, "error"); if (stopped || (failed && started)) ai.truncated = true; renderMessages(); if (!ai.id && S.conv) await syncIds(stopped); }
   await Promise.all([refreshMe().catch(() => {}), loadHistory().catch(() => {})]); showFollowups(); toBottom();
@@ -1027,7 +1027,7 @@ function renderPlans() {
   const grid=$("plans-grid"), u=S.user||{}, plans=S.plans||{};
   if(S.paymentsEnabled===false&&!u.isAdmin){
     const fp=plans.free||{}, lim=(S.usage&&S.usage.limit)||fp.window_messages||0;
-    grid.innerHTML=`<div class="plan current"><h3>Free for everyone</h3><div class="price">Free</div><ul><li>${Number(lim).toLocaleString()} messages every ${S.windowHours||24} hours (a Deep answer counts as 2)</li><li>${Number(fp.daily_images||0).toLocaleString()} images a day</li><li>Fast and Deep modes</li><li>Chat history and memory</li></ul><button class="btn" disabled>Paid plans: coming soon</button></div>`;
+    if($("plans-sub"))$("plans-sub").textContent="Vyra is free for everyone right now, within fair daily limits. Paid plans are coming soon.";grid.innerHTML=`<div class="plan current"><h3>Free for everyone</h3><div class="price">Free</div><ul><li>${Number(lim).toLocaleString()} messages every ${S.windowHours||24} hours (a Deep answer counts as 2)</li><li>${Number(fp.daily_images||0).toLocaleString()} images a day</li><li>Fast and Deep modes</li><li>Chat history and memory</li></ul><button class="btn" disabled>Paid plans: coming soon</button></div>`;
     return;
   }
   if(u.isAdmin){grid.innerHTML=`<div class="plan current"><h3>${ico("crown","sm")}Infinity (Admin)</h3><p class="muted">The administrator account has its own privileged access: no message or image limits and no plan to buy. Customer plans are managed in Admin > Users.</p></div>`;return;}
@@ -1360,7 +1360,7 @@ const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMed
 if (SR || canRecord) $("mic-btn").classList.remove("hidden");
 let recorder = null, recStream = null, recTimer = null, srRec = null;
 async function startRecording() {
-  try { recStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast("Allow the microphone to speak your message."); return; }
+  try { recStream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast(micHelp(e), "error"); return; }
   const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t)) || "", chunks = [];
   try { recorder = new MediaRecorder(recStream, type ? { mimeType: type } : undefined); } catch (e) { recStream.getTracks().forEach((t) => t.stop()); S.whisperOk = false; startBrowserSpeech(); return; }
   recorder.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
@@ -1395,6 +1395,159 @@ $("mic-btn").onclick = () => {
   if (srRec) { srRec.stop(); return; }
   if (canRecord && S.whisperOk !== false) startRecording(); else startBrowserSpeech();
 };
+
+
+/* ---------------------------------------------------------------- microphone help, photo chat, hands-free talk */
+function micHelp(e) {
+  const n = (e && e.name) || "", ua = navigator.userAgent || "";
+  if (!window.isSecureContext) return "The microphone only works on a secure (https) page.";
+  if (/FBAN|FBAV|Instagram|MicroMessenger|; wv\)|WebView/i.test(ua)) return "This in-app browser can't use the microphone. Open Vyra in Chrome or Safari, then try again.";
+  if (n === "NotFoundError" || n === "OverconstrainedError") return "No microphone was found on this device.";
+  if (n === "NotReadableError" || n === "AbortError") return "Your microphone is busy with another app. Close that app and try again.";
+  if (/iPhone|iPad|iPod/i.test(ua)) return "The microphone is blocked. On iPhone: tap the aA icon in the address bar, choose Website Settings, set Microphone to Allow, then reload this page.";
+  return "The microphone is blocked. Tap the lock (or settings) icon next to the web address, open Permissions, set Microphone to Allow, then reload this page. If you installed Vyra as an app: phone Settings, Apps, Vyra, Permissions, Microphone, Allow.";
+}
+
+function renderPhotoChip() {
+  const c = $("photo-chip"); if (!c) return;
+  if (!S.photo) { c.classList.add("hidden"); c.innerHTML = ""; return; }
+  c.innerHTML = `<img alt="" src="${S.photo}"><span>Photo</span><button type="button" aria-label="Remove photo" id="photo-x">${ico("x", "sm")}</button>`;
+  c.classList.remove("hidden"); $("photo-x").onclick = clearPhoto;
+}
+function clearPhoto() { S.photo = ""; renderPhotoChip(); }
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      let max = 1280, q = 0.82, out = "";
+      for (let i = 0; i < 6; i++) {
+        const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)), w = Math.max(1, Math.round(img.naturalWidth * sc)), h = Math.max(1, Math.round(img.naturalHeight * sc));
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, w, h); cx.drawImage(img, 0, 0, w, h);
+        out = cv.toDataURL("image/jpeg", q);
+        if (out.length <= 2400000) break;
+        if (q > 0.55) q -= 0.12; else max = Math.round(max * 0.8);
+      }
+      out.length <= 3000000 ? resolve(out) : reject(new Error("too big"));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("unreadable")); };
+    img.src = url;
+  });
+}
+if ($("photo-btn") && $("photo-input")) {
+  $("photo-btn").onclick = () => { if (S.photoChat === false) return toast("Photo chat isn't switched on yet."); $("photo-input").click(); };
+  $("photo-input").onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+    if (!/^image\//.test(f.type) && !/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)) return toast("Please choose a picture (JPG, PNG or WEBP).", "error");
+    if (f.size > 25 * 1024 * 1024) return toast("That picture is too big. Try a smaller one.", "error");
+    toast("Getting your photo ready...");
+    try {
+      S.photo = await shrinkPhoto(f); clearFile(); renderPhotoChip();
+      const inp = $("message-input"); if (!inp.value) { inp.value = "Read this photo and help me with it. If it is a question, solve it step by step."; autosize(); } inp.focus();
+    } catch (err) { toast("I couldn't read that picture. Try a different one.", "error"); }
+  };
+}
+
+/* Hands-free talk: listen, understand (Whisper), answer, speak, listen again. */
+if ($("talk-btn") && $("talk-modal") && canRecord && "speechSynthesis" in window) {
+  $("talk-btn").classList.remove("hidden");
+  const TALK = { on: false, state: "idle", stream: null, ctx: null, an: null, skip: false, misses: 0 };
+  const TALK_LANG = { English: ["en-NG", "en-GB", "en"], "Nigerian Pidgin": ["en-NG", "en-GB", "en"], Yoruba: ["yo", "en-NG", "en"], Hausa: ["ha", "en-NG", "en"], Igbo: ["ig", "en-NG", "en"], French: ["fr"], Spanish: ["es"], German: ["de"], Portuguese: ["pt"] };
+  const talkAlive = () => TALK.on && !$("talk-modal").classList.contains("hidden");
+  function talkSet(state, status) { TALK.state = state; $("talk-orb").dataset.state = state; if (status) $("talk-status").textContent = status; $("talk-main").textContent = state === "idle" ? "Start" : "Stop"; }
+  function talkStop(keepOpen) {
+    TALK.on = false; try { speechSynthesis.cancel(); } catch (_) {}
+    if (TALK.stream) { TALK.stream.getTracks().forEach((t) => t.stop()); TALK.stream = null; }
+    if (TALK.ctx) { try { TALK.ctx.close(); } catch (_) {} TALK.ctx = null; TALK.an = null; }
+    if (!keepOpen) $("talk-modal").classList.add("hidden");
+    talkSet("idle");
+  }
+  async function talkStart() {
+    if (S.busy) return toast("Wait for the current answer to finish.");
+    TALK.on = true; TALK.misses = 0; $("talk-help").classList.add("hidden");
+    try { speechSynthesis.speak(new SpeechSynthesisUtterance("")); } catch (_) {} // unlocks spoken answers on iPhone
+    try { TALK.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { TALK.on = false; talkSet("idle", "The microphone is blocked"); const hp = $("talk-help"); hp.textContent = micHelp(e); hp.classList.remove("hidden"); return; }
+    try { const AC = window.AudioContext || window.webkitAudioContext; TALK.ctx = new AC(); await TALK.ctx.resume(); TALK.an = TALK.ctx.createAnalyser(); TALK.an.fftSize = 1024; TALK.ctx.createMediaStreamSource(TALK.stream).connect(TALK.an); } catch (_) { TALK.an = null; }
+    talkListen();
+  }
+  function talkListen() {
+    if (!talkAlive() || !TALK.stream || !TALK.stream.active) return talkStop(true);
+    talkSet("listening", "Listening... speak now");
+    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"].find((t) => MediaRecorder.isTypeSupported(t)) || "", chunks = [];
+    let rec; try { rec = new MediaRecorder(TALK.stream, type ? { mimeType: type } : undefined); } catch (e) { talkSet("idle", "This browser can't record here. Use the mic button instead."); return talkStop(true); }
+    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+    const an = TALK.an, buf = an ? new Uint8Array(an.fftSize) : null, t0 = Date.now(); let heard = !an, lastVoice = 0;
+    const finish = () => { clearInterval(iv); if (rec.state === "recording") rec.stop(); };
+    const iv = setInterval(() => {
+      if (!talkAlive()) return finish();
+      const now = Date.now();
+      if (an) { an.getByteTimeDomainData(buf); let sum = 0; for (const v of buf) { const x = (v - 128) / 128; sum += x * x; } if (Math.sqrt(sum / buf.length) > 0.035) { heard = true; lastVoice = now; } }
+      if (an && heard && now - lastVoice > 1400) return finish();
+      if (an && !heard && now - t0 > 9000) return finish();
+      if (!an && now - t0 > 7000) return finish();
+      if (now - t0 > 45000) return finish();
+    }, 120);
+    rec.onstop = async () => {
+      clearInterval(iv); if (!talkAlive()) return;
+      if (!heard) { if (++TALK.misses >= 3) { talkSet("idle", "I didn't hear anything, so I stopped. Tap Start to try again."); return talkStop(true); } return talkListen(); }
+      TALK.misses = 0; const blob = new Blob(chunks, { type: rec.mimeType || type || "audio/webm" });
+      if (blob.size < 1500) return talkListen();
+      await talkHandle(blob);
+    };
+    rec.start(250);
+  }
+  async function talkHandle(blob) {
+    if (S.usage && S.user && !S.user.isAdmin && S.usage.remaining <= 0) { talkSet("idle", "You've used all your messages for now. Come back when they reset."); return talkStop(true); }
+    talkSet("thinking", "Understanding what you said...");
+    let text = "";
+    try {
+      const fd = new FormData(); fd.append("audio", blob, "voice." + (blob.type.includes("mp4") ? "mp4" : blob.type.includes("ogg") ? "ogg" : "webm")); fd.append("language", $("lang-select").value);
+      const res = await fetch("/api/transcribe", { method: "POST", credentials: "same-origin", headers: { "X-Requested-With": "vyra" }, body: fd }), d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || "I couldn't hear that. Please try again.");
+      text = (d.text || "").trim();
+    } catch (e) { if (!talkAlive()) return; $("talk-heard").textContent = e.message; return talkListen(); }
+    if (text.length < 2) return talkListen();
+    $("talk-heard").textContent = "You: " + text; $("talk-said").textContent = ""; talkSet("thinking", "Thinking...");
+    const before = S.msgs.length;
+    await send(text, { modelType: "auto", voice: true });
+    if (!talkAlive()) return;
+    const last = S.msgs[S.msgs.length - 1];
+    if (!last || last.role !== "assistant" || !last.content || S.msgs.length <= before) { $("talk-said").textContent = "Something went wrong with that answer. Try again."; return talkListen(); }
+    $("talk-said").textContent = last.content.replace(/[*_`#>]/g, "").slice(0, 300);
+    await talkSpeak(last.content);
+    if (talkAlive()) talkListen();
+  }
+  const speechText = (t) => t.replace(/```[\s\S]*?```/g, " The code is in the chat. ").replace(/https?:\/\/\S+/g, " link ").replace(/^\s*(?:[-*\u2022]|\d+[.)])\s+/gm, "").replace(/[*_`#>|~]/g, "").replace(/([.!?:])\s*\n+\s*/g, "$1 ").replace(/\s*\n+\s*/g, ". ").replace(/\s{2,}/g, " ").trim();
+  function pickVoice(lang) {
+    const vs = speechSynthesis.getVoices();
+    for (const code of (TALK_LANG[lang] || ["en"])) { const c = code.toLowerCase(); const v = vs.find((x) => x.lang.toLowerCase().replace("_", "-") === c) || vs.find((x) => x.lang.toLowerCase().startsWith(c)); if (v) return v; }
+    return null;
+  }
+  function talkSpeak(raw) {
+    return new Promise((resolve) => {
+      const text = speechText(raw).slice(0, 1400); if (!text) return resolve();
+      const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text], chunks = []; let cur = "";
+      for (const p of parts) { if ((cur + p).length > 180 && cur) { chunks.push(cur); cur = p; } else cur += p; } if (cur) chunks.push(cur);
+      const lang = $("lang-select").value, voice = pickVoice(lang); let i = 0; TALK.skip = false;
+      talkSet("speaking", "Speaking... tap Skip to interrupt");
+      const next = () => {
+        if (TALK.skip || !talkAlive() || i >= chunks.length) { try { speechSynthesis.cancel(); } catch (_) {} return resolve(); }
+        const u = new SpeechSynthesisUtterance(chunks[i++].trim());
+        if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = (TALK_LANG[lang] || ["en"])[0];
+        u.onend = next; u.onerror = next; speechSynthesis.speak(u);
+      };
+      try { speechSynthesis.cancel(); } catch (_) {} setTimeout(next, 60);
+    });
+  }
+  const talkToggle = () => { if (TALK.state === "idle") talkStart(); else { talkStop(true); talkSet("idle", "Stopped. Tap Start to talk again."); } };
+  $("talk-btn").onclick = () => { openModal("talk-modal"); talkSet("idle", "Tap Start, then just talk"); $("talk-heard").textContent = ""; $("talk-said").textContent = ""; $("talk-help").classList.add("hidden"); };
+  $("talk-close").onclick = () => talkStop(false);
+  $("talk-main").onclick = talkToggle; $("talk-orb").onclick = talkToggle;
+  $("talk-orb").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); talkToggle(); } };
+  $("talk-skip").onclick = () => { TALK.skip = true; try { speechSynthesis.cancel(); } catch (_) {} };
+  new MutationObserver(() => { if ($("talk-modal").classList.contains("hidden") && (TALK.on || TALK.stream)) talkStop(false); }).observe($("talk-modal"), { attributes: true, attributeFilter: ["class"] });
+}
 
 async function loadWorkspace() {
   try {
