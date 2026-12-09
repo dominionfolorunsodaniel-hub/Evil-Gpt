@@ -1626,8 +1626,9 @@ def agent_research():
 # ----------------------------------------------------------------------------- pages
 @app.route("/")
 def index():
-    if not session.get("user_id") and not request.args.get("force_login") and not request.args.get("login"):
-        return render_template("landing.html", brand=BRAND, plans=PLANS, payments_enabled=PAYMENTS_ENABLED, support_telegram=support_telegram_link(), free_daily_messages=PLANS["free"]["window_messages"], window_hours=WINDOW_HOURS, ref=re.sub(r"[^A-Za-z0-9]", "", request.args.get("ref", ""))[:12])
+    # The landing page is the front door for EVERYONE: new visitors, existing users and the admin. The chat itself opens at /?login=1 (the landing buttons and the installed app use that link).
+    if not request.args.get("force_login") and not request.args.get("login"):
+        return render_template("landing.html", logged_in=bool(session.get("user_id")), brand=BRAND, plans=PLANS, payments_enabled=PAYMENTS_ENABLED, support_telegram=support_telegram_link(), free_daily_messages=PLANS["free"]["window_messages"], window_hours=WINDOW_HOURS, ref=re.sub(r"[^A-Za-z0-9]", "", request.args.get("ref", ""))[:12])
     ref = re.sub(r"[^A-Za-z0-9]", "", request.args.get("ref", ""))[:12]
     return render_template("index.html", brand=BRAND, ref=ref, paystack=bool(PAYSTACK_SECRET_KEY) and PAYMENTS_ENABLED, payments_enabled=PAYMENTS_ENABLED, support_whatsapp="", support_telegram=support_telegram_link())
 
