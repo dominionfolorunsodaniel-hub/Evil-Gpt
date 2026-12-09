@@ -85,6 +85,10 @@ MOD_WARN_FIRST = os.environ.get("MOD_WARN_FIRST", "1") != "0"       # a first, m
 MOD_DECAY_DAYS = _env_int0("MOD_DECAY_DAYS", 365, 0, 3650)          # strikes older than this stop counting (0 = never)
 MOD_LADDER_HOURS = (24, 48, 72, 120, 168, 504, 720)                 # escalating temporary holds; permanent bans are owner-only
 SITE_DAILY_TOKENS = _env_int0("SITE_DAILY_TOKENS", 0, 0, 2000000000)
+PHOTO_CHAT = os.environ.get("PHOTO_CHAT", "1") != "0"   # chat about a photo (homework, notes, documents). PHOTO_CHAT=0 switches it off.
+GROQ_VISION_MODEL = os.environ.get("GROQ_VISION_MODEL", "meta-llama/llama-4-scout-17b-16e-instruct").strip()   # the model that can SEE pictures
+GROQ_VISION_FALLBACK_MODEL = os.environ.get("GROQ_VISION_FALLBACK_MODEL", "meta-models/muse-spark-open").strip()  # tried once if the first one is unavailable
+FREE_REFERRAL_BONUS = _env_int0("FREE_REFERRAL_BONUS", 5, 0, 1000)  # free mode: bonus messages for BOTH people when a friend joins with your link
 
 
 def support_telegram_link():
@@ -116,6 +120,7 @@ if not PAYMENTS_ENABLED:  # free mode: one simple daily allowance for everyone
     WINDOW_HOURS = FREE_WINDOW_HOURS
     PLANS["free"]["window_messages"] = FREE_DAILY_MESSAGES
     PLANS["free"]["monthly_messages"] = FREE_DAILY_MESSAGES * 31
+    PLANS["free"]["daily_images"] = _env_int0("FREE_DAILY_IMAGES", 10, 0, 1000)  # pictures per person per day while payments are off
 else:
   try: WINDOW_HOURS = max(1, min(24, int(os.environ.get("WINDOW_HOURS", "4"))))  # message limits reset this many hours after a person's first message
   except ValueError: WINDOW_HOURS = 4
@@ -819,15 +824,60 @@ OWNER_PROMPT_MIN_PLAN = os.environ.get("OWNER_PROMPT_MIN_PLAN", "business").stri
 if OWNER_PROMPT_MIN_PLAN not in PLANS: OWNER_PROMPT_MIN_PLAN = "business"
 QUALITY_PROMPT = (
     "\nAnswer quality rules: "
-    "1) Understand what the person really needs and answer that directly in the first lines, then add useful detail. "
-    "2) Be accurate. For maths, logic, dates and code, work step by step and double-check the result before stating it. If you are not sure, say so and say what would settle it; never invent facts, quotes, links, statistics or sources. "
+    "1) Work out what the person really needs. Put the direct answer in the first one or two sentences, then explain. "
+    "2) Be accurate. For maths, logic, dates and code, work step by step, check the result before you state it, and show the working briefly. If you are not sure, say so and say what would settle it; never invent facts, quotes, links, statistics or sources. "
     "3) You have no live internet unless web results are shown in this chat, so for news, prices, scores or anything recent, say your information may be out of date. "
     "4) If a request is unclear in a way that would change the answer, ask one short question; otherwise make a sensible assumption, say it in a few words, and go ahead. "
-    "5) Format for easy reading: short paragraphs, bullet points or numbered steps for lists and instructions, tables only when comparing, and code in fenced blocks with the language named. Do not pad answers or repeat the question. "
-    "6) For code, give complete working code, mention how to run it, and point out any risk. "
-    "7) For health, legal, money or safety questions, give genuinely useful general information, flag what depends on the person's situation, and suggest a professional only when it truly matters. "
-    "8) Reply in the language the person writes in unless they ask otherwise."
+    "5) Write so a smart 15-year-old on a phone can follow: plain words, short sentences, explain any technical word the first time you use it, and give one concrete example for anything abstract. "
+    "6) Answer every part of the question. If it has several parts, number them and answer each one. "
+    "7) Format for easy reading: short paragraphs, numbered steps for instructions, bullets for lists, a table only for comparisons, bold only the key terms, and code in fenced blocks with the language named. No padding, no repeating the question, no long intro, no closing summary that repeats what you just said. "
+    "8) When there are options, say which one you recommend and why in one line, instead of only listing them. "
+    "9) Add a short next step at the end only when it truly helps. "
+    "10) For code, give complete working code, mention how to run it, and point out any risk. "
+    "11) For health, legal, money or safety questions, give genuinely useful general information, flag what depends on the person's situation, and suggest a professional only when it truly matters. "
+    "12) Reply in the language the person writes in unless they ask otherwise."
 )
+
+PHOTO_PROMPT = ("\nThe person attached a photo. Look at it carefully before you answer. If it shows a question, exercise or problem (homework, an exam paper, maths, a form), read every word and number exactly, "
+                "say what the question asks in one line, then solve it step by step and give the final answer clearly. If it shows a document, receipt, sign or handwriting, read out the text accurately, then explain or summarise it. "
+                "If any part is blurry or cut off, say exactly which part and ask for a clearer picture instead of guessing. Never identify real people from their faces; describe what is visible instead.")
+VOICE_PROMPT = ("\nVOICE MODE: your answer will be read out loud to the person. Reply in short, natural, spoken sentences, about 40 to 90 words unless they clearly need more. "
+                "No markdown, no bullet points, no tables, no emojis, no code blocks, and never read out links or symbols; say steps in words, like 'first, then, finally'. Start with the answer. "
+                "If you would need to show code or a long list, say you have put it in the chat and give only a short spoken summary.")
+_PHOTO_RE = re.compile(r"^data:image/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$")
+MAX_PHOTO_CHARS = 3_500_000   # about 2.6 MB of picture; the app shrinks photos on the phone first
+PHOTO_TOKENS = 2300           # what one picture costs the AI (about 2,048 tokens) plus a safety margin
+
+
+def clean_photo(raw):
+    """A photo sent with a chat message must be a small JPEG, PNG or WEBP data URL. Returns it, or raises ValueError."""
+    s = str(raw or "").strip()
+    if not s: return None
+    if len(s) > MAX_PHOTO_CHARS: raise ValueError("too big")
+    m = _PHOTO_RE.match(s)
+    if not m: raise ValueError("bad type")
+    try: head = base64.b64decode(m.group(1)[:64], validate=False)[:12]
+    except Exception: raise ValueError("bad data")
+    if not (head.startswith(b"\xff\xd8\xff") or head.startswith(b"\x89PNG") or (head[:4] == b"RIFF" and head[8:12] == b"WEBP")): raise ValueError("not a picture")
+    return s
+
+
+def _msg_chars(m):
+    c = m.get("content")
+    if isinstance(c, list): return sum(len(p.get("text", "")) for p in c if isinstance(p, dict))
+    return len(str(c or ""))
+
+
+def fit_photo_messages(messages, budget=6000):
+    """Groq's free tier allows about 8,000 tokens per request and a picture takes about 2,000 of them, so forget the OLDEST chat turns first."""
+    est = lambda: PHOTO_TOKENS + sum(_msg_chars(m) for m in messages) // 3 + 40 * len(messages)
+    while est() > budget and len(messages) > 3:
+        del messages[1]
+        while len(messages) > 3 and messages[1].get("role") != "user": del messages[1]
+    while len(messages) > 2 and messages[1].get("role") == "assistant": del messages[1]   # the first turn after the system prompt must be the person's
+    if est() > budget and messages and isinstance(messages[0].get("content"), str):
+        messages[0] = {**messages[0], "content": messages[0]["content"][:7000]}
+    return messages
 
 
 def quality_prompt(now=None):
@@ -1186,7 +1236,7 @@ def headers(resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("X-Frame-Options", "DENY")
     resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(self), geolocation=()")
     if resp.mimetype == "text/html":
         resp.headers.setdefault("Content-Security-Policy",
             "default-src 'self'; img-src 'self' data: blob: https://image.pollinations.ai https://*.pollinations.ai; "
@@ -1761,10 +1811,15 @@ def reward_referral(u):
         return
     n_row = q_one("SELECT COUNT(*) AS n FROM evil_users WHERE referred_by::text=%s AND referral_rewarded=TRUE", (str(referrer_id),))
     n = (n_row or {}).get("n", 0)
-    q_run("UPDATE evil_users SET referral_rewarded=TRUE, trial_ends_at=GREATEST(COALESCE(trial_ends_at,NOW()),NOW())+INTERVAL '1 day' WHERE id=%s", (u["id"],))
+    if PAYMENTS_ENABLED: q_run("UPDATE evil_users SET referral_rewarded=TRUE, trial_ends_at=GREATEST(COALESCE(trial_ends_at,NOW()),NOW())+INTERVAL '1 day' WHERE id=%s", (u["id"],))
+    else: q_run("UPDATE evil_users SET referral_rewarded=TRUE, bonus_messages=COALESCE(bonus_messages,0)+%s WHERE id=%s", (FREE_REFERRAL_BONUS, u["id"]))
     if n < 10:
-        q_run("UPDATE evil_users SET trial_ends_at=GREATEST(COALESCE(trial_ends_at,NOW()),NOW())+INTERVAL '1 day' WHERE id=%s", (referrer_id,))
-        q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (referrer_id, "A friend joined with your link. You both got +1 free day of full access."))
+        if PAYMENTS_ENABLED:
+            q_run("UPDATE evil_users SET trial_ends_at=GREATEST(COALESCE(trial_ends_at,NOW()),NOW())+INTERVAL '1 day' WHERE id=%s", (referrer_id,))
+            q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (referrer_id, "A friend joined with your link. You both got +1 free day of full access."))
+        else:
+            q_run("UPDATE evil_users SET bonus_messages=COALESCE(bonus_messages,0)+%s WHERE id=%s", (FREE_REFERRAL_BONUS, referrer_id))
+            q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (referrer_id, f"A friend joined with your link. You both got +{FREE_REFERRAL_BONUS} bonus messages."))
         new_count = n + 1
         bonus = REFERRAL_MILESTONES.get(new_count)
         if bonus:
@@ -2696,7 +2751,7 @@ def me():
         "usage": usage_status(u),
         "images": {"used": u["images_today"], "limit": 99999 if u["is_admin"] else PLANS[plan_key]["daily_images"], "edit": cf_enabled()},
         "badges": badges_for(u),
-        "plans": PLANS, "billing": {"days": BILLING_DAYS, "multipliers": BILLING_MULTIPLIERS, "trialDays": TRIAL_DAYS, "windowHours": WINDOW_HOURS}, "paystack": bool(PAYSTACK_SECRET_KEY) and PAYMENTS_ENABLED, "paymentsEnabled": PAYMENTS_ENABLED, "support": {"telegram": support_telegram_link()}, "brand": BRAND})
+        "photoChat": PHOTO_CHAT, "plans": PLANS, "billing": {"days": BILLING_DAYS, "multipliers": BILLING_MULTIPLIERS, "trialDays": TRIAL_DAYS, "windowHours": WINDOW_HOURS}, "paystack": bool(PAYSTACK_SECRET_KEY) and PAYMENTS_ENABLED, "paymentsEnabled": PAYMENTS_ENABLED, "support": {"telegram": support_telegram_link()}, "brand": BRAND})
 
 
 @app.post("/api/user/update-persona")
@@ -3669,10 +3724,18 @@ def ask_stream():
     length_pref = str(d.get("length")) if d.get("length") in LENGTH_PROMPTS else None
     tone_pref = str(d.get("tone")) if d.get("tone") in TONE_PROMPTS else None
     eli5 = bool(d.get("eli5"))
+    voice_mode = bool(d.get("voice"))
     mem_req = d.get("useMemory") is not False; style_id = d.get("styleId")
     try: temp = max(0.0, min(AI_TEMP_MAX, float(d.get("temperature", AI_TEMP_DEFAULT))))
     except (TypeError, ValueError): temp = AI_TEMP_DEFAULT
     extra = str(d.get("fileText", ""))[:FILE_TEXT_CAP]
+    photo_url = None
+    if d.get("image"):
+        if not PHOTO_CHAT: return err("Photo chat is switched off right now.", 503)
+        try: photo_url = clean_photo(d.get("image"))
+        except ValueError: return err("That photo couldn't be read. Try a different picture.", 400)
+        extra = ""   # one thing at a time: a photo message does not also carry a file
+    has_photo = bool(photo_url)
     if req_type == "auto" and not improve: model_type = auto_model_type(question, bool(extra), persona)
     trunc = None
     if d.get("truncateFromId"):
@@ -3688,7 +3751,7 @@ def ask_stream():
 
     # Reserve one message up front (atomic) so parallel sends can't go over the limit. Refunded if the AI fails.
     plan_key, trial = effective_plan(u)
-    cost = 2 if model_type == "deep" else 1  # Deep answers cost more to run, so they use 2 messages
+    cost = 2 if (model_type == "deep" or has_photo) else 1  # Deep answers and photo questions cost more to run, so they use 2 messages
     reservation, blocked = reserve_message(u, plan_key, trial, cost)
     if blocked: return blocked
 
@@ -3749,6 +3812,8 @@ def ask_stream():
     sys_prompt += SECURITY_STATIC  # fixed text first: Groq reuses an identical prompt start, and reused (cached) tokens do not count toward the rate limit
     if not owner_mode: sys_prompt += nigeria_prompt(u, question)
     sys_prompt += device_prompt(device) + (IMPROVE_PROMPT if improve else "")
+    if has_photo: sys_prompt += PHOTO_PROMPT
+    if voice_mode: sys_prompt += VOICE_PROMPT
     remember_note = ""
     m_rem = re.match(r"^\s*(?:please\s+)?remember(?:\s+that\b|\s*:)\s*(.{3,500})$", question, re.I | re.S)
     if m_rem and not can_mem:
@@ -3822,8 +3887,12 @@ def ask_stream():
     sys_prompt += chat_web_context(u, question, bool(extra))
     messages = [{"role": "system", "content": sys_prompt}] + [{"role": m["role"], "content": m["content"]} for m in history] + [{"role": "user", "content": user_content}]
     user_id = u["id"]
+    if has_photo:
+        messages[-1] = {"role": "user", "content": [{"type": "text", "text": user_content[:6000]}, {"type": "image_url", "image_url": {"url": photo_url}}]}
+        fit_photo_messages(messages)
+    stored_q = ("\U0001F4F7 " + question) if has_photo else question  # the picture itself is never saved, only a note that one was sent
 
-    start_model = {"fast": GROQ_FAST_MODEL, "balanced": GROQ_BALANCED_MODEL, "deep": GROQ_MODEL}[model_type]
+    start_model = GROQ_VISION_MODEL if has_photo else {"fast": GROQ_FAST_MODEL, "balanced": GROQ_BALANCED_MODEL, "deep": GROQ_MODEL}[model_type]
 
     def generate():
         collected, model, tried_fallback, started, truncated = [], start_model, False, False, False
@@ -3832,12 +3901,12 @@ def ask_stream():
         if creator_hit:  # fixed answer: does not depend on the model following a prompt, in Fast and Deep alike, and costs no tokens
             refund()
             yield sse({"t": CREATOR_ANSWER})
-            ids = save_turn(conv_id, user_id, question, CREATOR_ANSWER, is_new, trunc, model_type)
+            ids = save_turn(conv_id, user_id, stored_q, CREATOR_ANSWER, is_new, trunc, model_type)
             yield sse({"done": conv_id, "messageId": ids[1], "userMessageId": ids[0], "truncated": False}); return
         try:
             while True:
                 try:
-                    if model_type == "deep" and not is_archive and DEEP_REVIEW_PASS:  # optional rewrite pass (DEEP_REVIEW_PASS=1); archive jobs always skip it so full file blocks stay intact
+                    if model_type == "deep" and not is_archive and not has_photo and DEEP_REVIEW_PASS:  # optional rewrite pass (DEEP_REVIEW_PASS=1); archive jobs always skip it so full file blocks stay intact
                         draft_resp = chat_create(model=model, messages=messages, temperature=temp, stream=False, max_tokens=(an_tokens if is_analysis else 2000), **an_kw)
                         draft = (draft_resp.choices[0].message.content or "").strip()
                         if not draft: raise RuntimeError("The model returned an empty draft.")
@@ -3851,7 +3920,7 @@ def ask_stream():
                         for offset in range(0, len(final_text), 180):
                             yield sse({"t": final_text[offset:offset+180]})
                         break
-                    stream = chat_create(model=model, messages=messages, temperature=temp, stream=True, max_tokens=(6000 if is_archive else (an_tokens if is_analysis else (2000 if model_type == "deep" else 1500))), **an_kw)
+                    stream = chat_create(model=model, messages=messages, temperature=temp, stream=True, max_tokens=(1800 if has_photo else (6000 if is_archive else (an_tokens if is_analysis else (2000 if model_type == "deep" else 1500)))), **({"trim": False, "sampling": False} if has_photo else {}), **an_kw)
                     last_usage = None
                     for chunk in stream:
                         ug = _chunk_usage(chunk)
@@ -3863,19 +3932,22 @@ def ask_stream():
                     log_tokens(model, last_usage)
                     break
                 except Exception as exc:
+                    # A photo that could not be read by the first picture model gets one try with the backup picture model (the text models cannot see pictures).
+                    if has_photo and not started and not tried_fallback and GROQ_VISION_FALLBACK_MODEL and model != GROQ_VISION_FALLBACK_MODEL:
+                        tried_fallback = True; model = GROQ_VISION_FALLBACK_MODEL; continue
                     # Retry once on the fast model if the deep model failed before saying anything.
-                    if not started and not tried_fallback and model != GROQ_FAST_MODEL:
+                    if not has_photo and not started and not tried_fallback and model != GROQ_FAST_MODEL:
                         tried_fallback = True; model = GROQ_FAST_MODEL; yield sse({"notice": "Deep mode is busy, switched to Fast mode."}); continue
                     raise
         except GeneratorExit:  # the user pressed Stop or closed the tab: keep what was written
-            if collected: save_turn(conv_id, user_id, question, "".join(collected), False, trunc, model_type)
+            if collected: save_turn(conv_id, user_id, stored_q, "".join(collected), False, trunc, model_type)
             else:
                 refund()
                 if is_new: drop_empty_conversation(conv_id, user_id)
             raise
         except Exception as exc:
             log.error("AI stream failed: %s", exc)
-            if collected: save_turn(conv_id, user_id, question, "".join(collected), False, trunc, model_type)
+            if collected: save_turn(conv_id, user_id, stored_q, "".join(collected), False, trunc, model_type)
             else:
                 refund()
                 if is_new: drop_empty_conversation(conv_id, user_id)
@@ -3885,7 +3957,7 @@ def ask_stream():
             refund()
             if is_new: drop_empty_conversation(conv_id, user_id)
             yield sse({"error": "The AI sent an empty reply. Try again."}); return
-        ids = save_turn(conv_id, user_id, question, answer, is_new, trunc, model_type)
+        ids = save_turn(conv_id, user_id, stored_q, answer, is_new, trunc, model_type)
         yield sse({"done": conv_id, "messageId": ids[1], "userMessageId": ids[0], "truncated": truncated})
 
     return Response(stream_with_context(generate()), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
