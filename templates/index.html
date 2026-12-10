@@ -74,6 +74,22 @@
       <div class="auth-foot"><span></span><button type="button" class="link-btn back-login">Back to sign in</button></div>
     </form>
 
+    <form id="ban-form" class="hidden" autocomplete="off">
+      <div class="ban-icon" aria-hidden="true">&#128683;</div>
+      <h2 id="ban-title">This account is suspended</h2>
+      <p id="ban-text" class="ban-text"></p>
+      <p id="ban-status" class="ban-status hidden" role="status"></p>
+      <div id="ban-appeal">
+        <label class="field"><span id="ban-label">Why should we review this?</span>
+          <textarea class="input" id="ban-reason" rows="4" maxlength="600" placeholder="Tell us what happened."></textarea></label>
+        <p class="muted tiny" id="ban-hint"></p>
+        <button class="btn primary block" type="submit" id="ban-human">Request review</button>
+        <button class="btn block" type="button" id="ban-auto" style="margin-top:8px">Instant automatic review</button>
+      </div>
+      <button type="button" class="btn block hidden" id="ban-register" style="margin-top:10px">Register a new account</button>
+      <div class="auth-foot"><span></span><button type="button" class="link-btn back-login">Back to sign in</button></div>
+    </form>
+
     <p id="auth-message" class="notice" aria-live="polite"></p>
   </div>
 </div>
