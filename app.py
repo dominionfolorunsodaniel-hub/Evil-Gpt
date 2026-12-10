@@ -5106,13 +5106,11 @@ def ban_payload(user):
     perm = user["suspended_until"] is None
     why = user["suspend_reason"] or "breaking our rules"
     if perm:
-        text = (f"This account has been permanently banned for {why}. If you think this is a mistake you can appeal below. "
+        text = (f"This account has been permanently banned for {why}. If you think this is a mistake you can appeal. "
                 "A person reviews every permanent-ban appeal, and an appeal is only approved when the ban was clearly wrong. You can also register a new account.")
     else:
-        h = int(float(user["suspended_secs"] or 0) // 3600) + 1
-        text = f"Your account is suspended for about {h} hours more for {why}." if h < 48 else f"Your account is suspended for about {h // 24} days more for {why}."
-        text += " If you think this is a mistake, you can ask for a review below."
-    return {"permanent": perm, "banText": text, "appeal": appeal_state(user["id"], perm), "appealToken": make_appeal_token(user["id"])}
+        text = f"Your account has been temporarily banned for {why}. You will be able to use it again when the timer reaches zero. If you think this is a mistake, you can request a review."
+    return {"permanent": perm, "banText": text, "secsLeft": None if perm else max(0, int(float(user["suspended_secs"] or 0))), "appeal": appeal_state(user["id"], perm), "appealToken": make_appeal_token(user["id"])}
 
 
 def resolve_appeal(uid, status, by):
