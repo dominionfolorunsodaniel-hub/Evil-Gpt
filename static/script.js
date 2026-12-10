@@ -119,7 +119,7 @@ function md(src) {
 }
 
 /* ---------------------------------------------------------------- auth */
-const FORMS = ["login", "register", "otp", "forgot", "reset"];
+const FORMS = ["login", "register", "otp", "forgot", "reset", "ban"];
 function showForm(name, note = "", kind = "") {
   FORMS.forEach((f) => $(f + "-form").classList.toggle("hidden", f !== name));
   $("auth-tabs").classList.toggle("hidden", !(name === "login" || name === "register"));
@@ -145,10 +145,46 @@ $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault(); const btn = e.submitter || e.target.querySelector("button[type=submit]"); setBtn(btn, true); setNote("");
   try { const d = await post("/login", { username: $("login-username").value.trim(), password: $("login-password").value }); if (d.needs2fa) askAdminCode(); else await enterApp(); }
   catch (err) {
-    if (err.data && err.data.needsVerification) { needsEmailField(); showForm("otp", "Verify your email to finish setting up.", ""); $("otp-help").textContent = "Enter your email and the 6-digit code we sent you."; }
+    if (err.data && err.data.code === "suspended" && err.data.appealToken) showBan(err.data);
+    else if (err.data && err.data.needsVerification) { needsEmailField(); showForm("otp", "Verify your email to finish setting up.", ""); $("otp-help").textContent = "Enter your email and the 6-digit code we sent you."; }
     else setNote(err.message, "error");
   } finally { setBtn(btn, false); }
 });
+
+/* ---- suspended or banned: show the review screen (like WhatsApp) instead of a plain error ---- */
+function showBan(d) {
+  S.ban = d; const a = d.appeal || {}, perm = !!d.permanent;
+  showForm("ban", "", "");
+  $("ban-title").textContent = perm ? "This account is permanently banned" : "This account is suspended";
+  $("ban-text").textContent = d.banText || d.error || "";
+  $("ban-label").textContent = perm ? "Why was this a mistake? Explain in detail." : "Why should we review this?";
+  $("ban-hint").textContent = perm ? `Permanent-ban appeals are reviewed strictly by a person. Write at least ${a.minLen || 80} characters.` : `Write at least ${a.minLen || 10} characters.`;
+  $("ban-human").textContent = perm ? "Submit appeal" : "Request review";
+  banStatus(a.status === "pending" ? "Your appeal has been sent and is being reviewed. Sign in again later to see the answer." : a.status === "denied" ? `Your last request was reviewed and the decision stays. You can send another in about ${a.waitHours} hour${a.waitHours === 1 ? "" : "s"}.` : "");
+  $("ban-human").classList.toggle("hidden", !a.canHuman);
+  $("ban-auto").classList.toggle("hidden", !a.canAuto);
+  $("ban-appeal").classList.toggle("hidden", !a.canHuman && !a.canAuto);
+  $("ban-register").classList.toggle("hidden", !perm);
+  $("ban-reason").value = "";
+}
+function banStatus(t) { const s = $("ban-status"); s.textContent = t || ""; s.classList.toggle("hidden", !t); }
+async function sendAppeal(mode) {
+  const a = (S.ban && S.ban.appeal) || {}, reason = $("ban-reason").value.trim();
+  if (reason.length < (a.minLen || 10)) return setNote(`Please write at least ${a.minLen || 10} characters so we can review it properly.`, "error");
+  const btn = mode === "auto" ? $("ban-auto") : $("ban-human"); setBtn(btn, true); setNote("");
+  try {
+    const d = await post("/api/appeal", { token: S.ban.appealToken, reason, mode });
+    if (d.status === "approved") { showForm("login", d.message, "success"); return; }
+    banStatus(d.message);
+    if (d.status === "pending") $("ban-appeal").classList.add("hidden");
+    else $("ban-auto").classList.add("hidden");   // the instant review said no: only "ask a person" is left
+  } catch (err) { setNote(err.message, "error"); } finally { setBtn(btn, false); }
+}
+if ($("ban-form")) {
+  $("ban-form").addEventListener("submit", (e) => { e.preventDefault(); sendAppeal("human"); });
+  $("ban-auto").onclick = () => sendAppeal("auto");
+  $("ban-register").onclick = () => showForm("register");
+}
 $("register-form").addEventListener("submit", async (e) => {
   e.preventDefault(); const btn = e.submitter || e.target.querySelector("button[type=submit]"); setBtn(btn, true); setNote("");
   try {

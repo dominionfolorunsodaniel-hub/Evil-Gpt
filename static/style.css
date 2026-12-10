@@ -698,3 +698,10 @@ html,body{max-width:100%;overflow-x:hidden}
 .tools.open .seg{display:flex;flex-direction:column;width:auto;position:absolute;left:8px;bottom:calc(100% - 6px);z-index:25;padding:6px;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:var(--shadow)}
 .tools.open .seg button{flex:none;width:100%;justify-content:flex-start;padding:10px 16px;font-size:15px;border-radius:12px}
 .tools{margin:0;min-height:0}
+
+/* ---- suspended / banned screen ---- */
+#ban-form{text-align:center}
+#ban-form .field,#ban-form .muted{text-align:left}
+.ban-icon{font-size:44px;line-height:1;margin:6px 0 2px}
+.ban-text{color:var(--muted);line-height:1.5;margin:8px 0 14px}
+.ban-status{margin:0 0 12px;padding:10px 12px;border-radius:12px;background:var(--raised);font-size:14px;line-height:1.45}
