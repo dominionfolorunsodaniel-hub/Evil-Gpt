@@ -119,7 +119,7 @@ function md(src) {
 }
 
 /* ---------------------------------------------------------------- auth */
-const FORMS = ["login", "register", "otp", "forgot", "reset", "ban"];
+const FORMS = ["login", "register", "otp", "forgot", "reset"];
 function showForm(name, note = "", kind = "") {
   FORMS.forEach((f) => $(f + "-form").classList.toggle("hidden", f !== name));
   $("auth-tabs").classList.toggle("hidden", !(name === "login" || name === "register"));
@@ -151,39 +151,80 @@ $("login-form").addEventListener("submit", async (e) => {
   } finally { setBtn(btn, false); }
 });
 
-/* ---- suspended or banned: show the review screen (like WhatsApp) instead of a plain error ---- */
-function showBan(d) {
-  S.ban = d; const a = d.appeal || {}, perm = !!d.permanent;
-  showForm("ban", "", "");
-  $("ban-title").textContent = perm ? "This account is permanently banned" : "This account is suspended";
-  $("ban-text").textContent = d.banText || d.error || "";
-  $("ban-label").textContent = perm ? "Why was this a mistake? Explain in detail." : "Why should we review this?";
-  $("ban-hint").textContent = perm ? `Permanent-ban appeals are reviewed strictly by a person. Write at least ${a.minLen || 80} characters.` : `Write at least ${a.minLen || 10} characters.`;
-  $("ban-human").textContent = perm ? "Submit appeal" : "Request review";
-  banStatus(a.status === "pending" ? "Your appeal has been sent and is being reviewed. Sign in again later to see the answer." : a.status === "denied" ? `Your last request was reviewed and the decision stays. You can send another in about ${a.waitHours} hour${a.waitHours === 1 ? "" : "s"}.` : "");
-  $("ban-human").classList.toggle("hidden", !a.canHuman);
-  $("ban-auto").classList.toggle("hidden", !a.canAuto);
-  $("ban-appeal").classList.toggle("hidden", !a.canHuman && !a.canAuto);
-  $("ban-register").classList.toggle("hidden", !perm);
-  $("ban-reason").value = "";
+/* ---- suspended or banned: a full-screen page like WhatsApp's, with a live timer and a "Request review" flow ---- */
+const BAN_ICON = {
+  temp: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg>',
+  perm: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg>',
+  done: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/></svg>',
+};
+function banClock(secs) {
+  const p = (n) => String(n).padStart(2, "0"), d = Math.floor(secs / 86400), h = Math.floor((secs % 86400) / 3600), m = Math.floor((secs % 3600) / 60), s = secs % 60;
+  return (d ? d + "d " : "") + `${p(h)}:${p(m)}:${p(s)}`;
 }
+function showBan(d) {
+  S.ban = d; S.banMode = "human"; const perm = !!d.permanent;
+  $("auth-view").classList.add("hidden"); $("ban-screen").classList.remove("hidden");
+  $("ban-title").textContent = perm ? "This account is permanently banned" : "Your account is temporarily banned";
+  $("ban-text").textContent = d.banText || d.error || "";
+  $("ban-screen").dataset.kind = perm ? "perm" : "temp";
+  $("ban-badge").innerHTML = BAN_ICON[perm ? "perm" : "temp"];
+  clearInterval(S.banTimer);
+  const timer = $("ban-timer"); timer.classList.add("hidden");
+  if (!perm && typeof d.secsLeft === "number") {
+    const end = Date.now() + d.secsLeft * 1000; timer.classList.remove("hidden");
+    const tick = () => {
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000)); $("ban-clock").textContent = banClock(left);
+      if (left <= 0) { clearInterval(S.banTimer); S.ban.over = true; banStatus("The ban has ended. You can sign in again."); renderBanActions(); }
+    };
+    tick(); S.banTimer = setInterval(tick, 1000);
+  }
+  const a = d.appeal || {};
+  banStatus(a.status === "pending" ? "Your request has been sent and is being reviewed. Sign in again later to see the answer." : a.status === "denied" ? `Your last request was reviewed and the decision stays. You can send another in about ${a.waitHours} hour${a.waitHours === 1 ? "" : "s"}.` : "");
+  $("ban-note").textContent = ""; $("ban-reason").value = ""; banStep("main");
+}
+function hideBan() { clearInterval(S.banTimer); $("ban-screen").classList.add("hidden"); $("auth-view").classList.remove("hidden"); }
 function banStatus(t) { const s = $("ban-status"); s.textContent = t || ""; s.classList.toggle("hidden", !t); }
-async function sendAppeal(mode) {
-  const a = (S.ban && S.ban.appeal) || {}, reason = $("ban-reason").value.trim();
-  if (reason.length < (a.minLen || 10)) return setNote(`Please write at least ${a.minLen || 10} characters so we can review it properly.`, "error");
-  const btn = mode === "auto" ? $("ban-auto") : $("ban-human"); setBtn(btn, true); setNote("");
+function banStep(step) {
+  S.banStep = step; $("ban-step-main").classList.toggle("hidden", step !== "main"); $("ban-step-form").classList.toggle("hidden", step !== "form");
+  const a = (S.ban && S.ban.appeal) || {}, perm = !!(S.ban && S.ban.permanent);
+  if (step === "form") {
+    $("ban-label").textContent = perm ? "Permanent-ban appeals are reviewed strictly by a person. Explain clearly why this was a mistake." : S.banMode === "auto" ? "Explain why this was a mistake. The instant review answers straight away." : "Explain why this was a mistake. A person will read it.";
+    $("ban-min").textContent = a.minLen || 10; banCount(); setTimeout(() => $("ban-reason").focus(), 50);
+  }
+  $("ban-note").textContent = ""; renderBanActions();
+}
+function banCount() { const n = $("ban-reason").value.trim().length, min = (S.ban.appeal || {}).minLen || 10; $("ban-chars").textContent = n; $("ban-act-submit").disabled = n < min; }
+function renderBanActions() {
+  const a = (S.ban && S.ban.appeal) || {}, perm = !!(S.ban && S.ban.permanent), main = S.banStep === "main", over = !!(S.ban && S.ban.over);
+  const show = (id, on) => $(id).classList.toggle("hidden", !on);
+  show("ban-act-signin", main && over);
+  show("ban-act-human", main && !over && !!a.canHuman); $("ban-act-human").textContent = perm ? "Appeal this ban" : "Request review";
+  show("ban-act-auto", main && !over && !!a.canAuto);
+  show("ban-act-register", main && perm);
+  show("ban-act-back", main);
+  show("ban-act-submit", !main); show("ban-act-cancel", !main);
+}
+async function sendAppeal() {
+  const a = S.ban.appeal || {}, reason = $("ban-reason").value.trim(), mode = S.banMode, btn = $("ban-act-submit");
+  if (reason.length < (a.minLen || 10)) return;
+  setBtn(btn, true); $("ban-note").textContent = "";
   try {
     const d = await post("/api/appeal", { token: S.ban.appealToken, reason, mode });
-    if (d.status === "approved") { showForm("login", d.message, "success"); return; }
-    banStatus(d.message);
-    if (d.status === "pending") $("ban-appeal").classList.add("hidden");
-    else $("ban-auto").classList.add("hidden");   // the instant review said no: only "ask a person" is left
-  } catch (err) { setNote(err.message, "error"); } finally { setBtn(btn, false); }
+    if (d.status === "approved") { hideBan(); showForm("login", d.message, "success"); return; }
+    S.ban.appeal = { ...a, canHuman: d.status === "pending" ? false : a.canHuman, canAuto: false, status: d.status === "pending" ? "pending" : a.status };
+    if (d.status === "pending") $("ban-badge").innerHTML = BAN_ICON.done;
+    banStatus(d.message); banStep("main");
+  } catch (err) { $("ban-note").textContent = err.message; } finally { setBtn(btn, false); }
 }
-if ($("ban-form")) {
-  $("ban-form").addEventListener("submit", (e) => { e.preventDefault(); sendAppeal("human"); });
-  $("ban-auto").onclick = () => sendAppeal("auto");
-  $("ban-register").onclick = () => showForm("register");
+if ($("ban-screen")) {
+  $("ban-reason").addEventListener("input", banCount);
+  $("ban-act-human").onclick = () => { S.banMode = "human"; banStep("form"); };
+  $("ban-act-auto").onclick = () => { S.banMode = "auto"; banStep("form"); };
+  $("ban-act-cancel").onclick = () => banStep("main");
+  $("ban-act-submit").onclick = sendAppeal;
+  $("ban-act-back").onclick = () => { hideBan(); showForm("login"); };
+  $("ban-act-signin").onclick = () => { hideBan(); showForm("login"); };
+  $("ban-act-register").onclick = () => { hideBan(); showForm("register"); };
 }
 $("register-form").addEventListener("submit", async (e) => {
   e.preventDefault(); const btn = e.submitter || e.target.querySelector("button[type=submit]"); setBtn(btn, true); setNote("");

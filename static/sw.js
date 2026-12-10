@@ -1,5 +1,5 @@
 // VYRA AI service worker. Versioned shell cache; network-first for assets so deployments are visible immediately.
-const CACHE = "vyra-shell-v33";
+const CACHE = "vyra-shell-v34";
 const SHELL = ["/static/style.css", "/static/script.js", "/static/theme.js", "/static/pwa.js", "/static/icon-192.png", "/offline.html"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });

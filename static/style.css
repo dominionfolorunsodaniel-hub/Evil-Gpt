@@ -699,9 +699,27 @@ html,body{max-width:100%;overflow-x:hidden}
 .tools.open .seg button{flex:none;width:100%;justify-content:flex-start;padding:10px 16px;font-size:15px;border-radius:12px}
 .tools{margin:0;min-height:0}
 
-/* ---- suspended / banned screen ---- */
-#ban-form{text-align:center}
-#ban-form .field,#ban-form .muted{text-align:left}
-.ban-icon{font-size:44px;line-height:1;margin:6px 0 2px}
-.ban-text{color:var(--muted);line-height:1.5;margin:8px 0 14px}
-.ban-status{margin:0 0 12px;padding:10px 12px;border-radius:12px;background:var(--raised);font-size:14px;line-height:1.45}
+/* ---- suspended / banned: a full-screen page, WhatsApp style ---- */
+.ban-screen{position:fixed;inset:0;z-index:300;display:flex;flex-direction:column;background:var(--bg);overflow-y:auto}
+.ban-screen.hidden{display:none}
+.ban-body{flex:1;display:flex;flex-direction:column;justify-content:center;width:min(100%,460px);margin:0 auto;padding:36px 26px 12px}
+.ban-step{display:flex;flex-direction:column;align-items:center;text-align:center}
+.ban-badge{width:108px;height:108px;border-radius:50%;display:grid;place-items:center;margin-bottom:26px;color:var(--mango);background:color-mix(in srgb,var(--mango) 16%,transparent)}
+.ban-screen[data-kind=perm] .ban-badge{color:var(--bad);background:color-mix(in srgb,var(--bad) 16%,transparent)}
+.ban-badge svg{width:56px;height:56px}
+.ban-step h1{margin:0 0 12px;font-size:26px;line-height:1.2;font-weight:800;letter-spacing:-.01em}
+.ban-text{margin:0;color:var(--muted);font-size:15.5px;line-height:1.55}
+.ban-timer{margin:22px 0 0;padding:12px 22px;border-radius:18px;background:var(--raised);display:flex;flex-direction:column;gap:2px}
+.ban-timer span{font-size:12.5px;color:var(--muted)}
+.ban-timer b{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.ban-status{margin:18px 0 0;padding:12px 14px;border-radius:14px;background:var(--brand-wash);color:var(--text);font-size:14px;line-height:1.45}
+.ban-status.hidden,.ban-timer.hidden{display:none}
+.ban-input{width:100%;margin-top:18px;text-align:left;resize:none}
+.ban-count{align-self:flex-end;margin:6px 2px 0;font-size:12.5px;color:var(--muted)}
+.ban-note{min-height:20px;margin:14px 0 0;text-align:center;font-size:13.5px;color:var(--bad)}
+.ban-actions{width:min(100%,460px);margin:0 auto;padding:10px 26px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+.ban-btn{width:100%;min-height:52px;padding:0 20px;border:1.5px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:16px;font-weight:700}
+.ban-btn.primary{border-color:transparent;background:var(--brand-strong);color:#fff}
+.ban-btn:disabled{opacity:.45}
+.ban-link{min-height:44px;border:0;background:transparent;color:var(--brand);font-size:15px;font-weight:700}
+.ban-btn.hidden,.ban-link.hidden{display:none}
