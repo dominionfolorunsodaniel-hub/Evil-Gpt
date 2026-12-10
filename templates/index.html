@@ -74,27 +74,38 @@
       <div class="auth-foot"><span></span><button type="button" class="link-btn back-login">Back to sign in</button></div>
     </form>
 
-    <form id="ban-form" class="hidden" autocomplete="off">
-      <div class="ban-icon" aria-hidden="true">&#128683;</div>
-      <h2 id="ban-title">This account is suspended</h2>
-      <p id="ban-text" class="ban-text"></p>
-      <p id="ban-status" class="ban-status hidden" role="status"></p>
-      <div id="ban-appeal">
-        <label class="field"><span id="ban-label">Why should we review this?</span>
-          <textarea class="input" id="ban-reason" rows="4" maxlength="600" placeholder="Tell us what happened."></textarea></label>
-        <p class="muted tiny" id="ban-hint"></p>
-        <button class="btn primary block" type="submit" id="ban-human">Request review</button>
-        <button class="btn block" type="button" id="ban-auto" style="margin-top:8px">Instant automatic review</button>
-      </div>
-      <button type="button" class="btn block hidden" id="ban-register" style="margin-top:10px">Register a new account</button>
-      <div class="auth-foot"><span></span><button type="button" class="link-btn back-login">Back to sign in</button></div>
-    </form>
-
     <p id="auth-message" class="notice" aria-live="polite"></p>
   </div>
 </div>
 
 <!-- ============ APP ============ -->
+<div id="ban-screen" class="ban-screen hidden" role="dialog" aria-modal="true" aria-labelledby="ban-title">
+  <div class="ban-body">
+    <div id="ban-step-main" class="ban-step">
+      <div id="ban-badge" class="ban-badge" aria-hidden="true"></div>
+      <h1 id="ban-title">Your account is temporarily banned</h1>
+      <p id="ban-text" class="ban-text"></p>
+      <div id="ban-timer" class="ban-timer hidden"><span>Time left</span><b id="ban-clock">00:00:00</b></div>
+      <p id="ban-status" class="ban-status hidden" role="status"></p>
+    </div>
+    <div id="ban-step-form" class="ban-step hidden">
+      <h1>Tell us what happened</h1>
+      <p id="ban-label" class="ban-text"></p>
+      <textarea class="input ban-input" id="ban-reason" rows="6" maxlength="600" placeholder="Write your explanation here"></textarea>
+      <p class="ban-count"><span id="ban-chars">0</span> / <span id="ban-min">10</span> characters at least</p>
+    </div>
+    <p id="ban-note" class="ban-note" role="alert"></p>
+  </div>
+  <div class="ban-actions">
+    <button type="button" class="ban-btn primary" id="ban-act-human">Request review</button>
+    <button type="button" class="ban-btn" id="ban-act-auto">Instant automatic review</button>
+    <button type="button" class="ban-btn primary hidden" id="ban-act-submit">Submit</button>
+    <button type="button" class="ban-btn hidden" id="ban-act-cancel">Cancel</button>
+    <button type="button" class="ban-btn primary hidden" id="ban-act-signin">Sign in</button>
+    <button type="button" class="ban-link" id="ban-act-register">Register a new account</button>
+    <button type="button" class="ban-link" id="ban-act-back">Back to sign in</button>
+  </div>
+</div>
 <div id="app-view" class="app hidden">
   <div id="scrim" class="scrim hidden"></div>
   <aside class="sidebar" id="sidebar" aria-label="Sidebar">
