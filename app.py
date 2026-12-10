@@ -83,6 +83,12 @@ TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "").strip().lstr
 MOD_ENABLED = os.environ.get("MODERATION_ENABLED", "1") != "0"      # automatic jailbreak / illegal-request detection
 MOD_WARN_FIRST = os.environ.get("MOD_WARN_FIRST", "1") != "0"       # a first, mild jailbreak attempt only gets a warning
 MOD_DECAY_DAYS = _env_int0("MOD_DECAY_DAYS", 365, 0, 3650)          # strikes older than this stop counting (0 = never)
+MOD_WARNINGS = _env_int0("MOD_WARNINGS", 3, 0, 10)                    # warnings a person gets (for anything except the very worst) before the first suspension
+APPEAL_MIN_TEMP = _env_int0("APPEAL_MIN_TEMP", 10, 0, 500)           # characters an appeal needs for a timed suspension
+APPEAL_MIN_PERM = _env_int0("APPEAL_MIN_PERM", 80, 0, 500)           # a permanent-ban appeal must be explained in much more detail
+APPEAL_COOLDOWN_HOURS = _env_int0("APPEAL_COOLDOWN_HOURS", 24, 1, 720)       # after a "no", wait this long before asking again (timed suspension)
+APPEAL_COOLDOWN_PERM_DAYS = _env_int0("APPEAL_COOLDOWN_PERM_DAYS", 30, 1, 365)  # ...and this many days for a permanent ban
+APPEAL_AUTO = os.environ.get("APPEAL_AUTO", "1") != "0"              # the instant AI second-opinion review (APPEAL_AUTO=0 switches it off)
 MOD_LADDER_HOURS = (24, 48, 72, 120, 168, 504, 720)                 # escalating temporary holds; permanent bans are owner-only
 SITE_DAILY_TOKENS = _env_int0("SITE_DAILY_TOKENS", 0, 0, 2000000000)
 PHOTO_CHAT = os.environ.get("PHOTO_CHAT", "1") != "0"   # chat about a photo (homework, notes, documents). PHOTO_CHAT=0 switches it off.
@@ -294,6 +300,9 @@ SCHEMA = [
     "ALTER TABLE evil_users ADD COLUMN IF NOT EXISTS suspend_reason VARCHAR(120)",
     "CREATE TABLE IF NOT EXISTS evil_violations (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, category VARCHAR(30) NOT NULL, severity VARCHAR(10) NOT NULL, source VARCHAR(10), snippet VARCHAR(200), action VARCHAR(12) NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS evil_violations_user_idx ON evil_violations(user_id, created_at DESC)",
+    "ALTER TABLE evil_violations ALTER COLUMN snippet TYPE VARCHAR(400)",
+    "CREATE TABLE IF NOT EXISTS evil_appeals (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES evil_users(id) ON DELETE CASCADE, kind VARCHAR(5) NOT NULL, mode VARCHAR(6) NOT NULL, reason TEXT NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'pending', decided_by VARCHAR(10), created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), decided_at TIMESTAMPTZ)",
+    "CREATE INDEX IF NOT EXISTS evil_appeals_user_idx ON evil_appeals(user_id, created_at DESC)",
     "CREATE TABLE IF NOT EXISTS evil_tickets (id BIGSERIAL PRIMARY KEY, source VARCHAR(10) NOT NULL, user_id BIGINT REFERENCES evil_users(id) ON DELETE SET NULL, tg_chat_id BIGINT, name VARCHAR(80), category VARCHAR(20), message TEXT NOT NULL, status VARCHAR(10) NOT NULL DEFAULT 'open', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS evil_telegram_updates (update_id BIGINT PRIMARY KEY, received_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS evil_token_log (day DATE NOT NULL, model VARCHAR(80) NOT NULL, calls INTEGER NOT NULL DEFAULT 0, prompt_tokens BIGINT NOT NULL DEFAULT 0, completion_tokens BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (day, model))",
@@ -1848,7 +1857,10 @@ def login():
         return err("Wrong username or password.", 401)
     if user["is_suspended"] and user["suspended_until"] is not None and (user["suspended_secs"] or 0) <= 0:
         lift_expired_suspension(user["id"]); user["is_suspended"] = False
-    if user["is_suspended"]: return err(suspension_text(user["suspend_reason"], user["suspended_until"] is not None and user["suspended_secs"]), 403, code="suspended")
+    if user["is_suspended"]:
+        try: extra = ban_payload(user)
+        except Exception: log.exception("could not build the appeal screen"); extra = {}
+        return err(suspension_text(user["suspend_reason"], user["suspended_until"] is not None and user["suspended_secs"]), 403, code="suspended", **extra)
     if not user["is_verified"]: return err("Verify your email first.", 403, needsVerification=True)
     if user["is_admin"] and user["totp_enabled"] and os.environ.get("ADMIN_2FA_DISABLE") != "1":
         session.clear(); session["p2fa"] = user["id"]; session["p2fa_at"] = int(time.time())  # password OK, waiting for the authenticator code
@@ -4552,6 +4564,7 @@ def admin_set_plan(user_id):
 def admin_suspend(user_id):
     on = bool(body().get("suspended", True))
     q_run("UPDATE evil_users SET is_suspended=%s, suspended_until=NULL, suspend_reason=NULL WHERE id=%s AND is_admin=FALSE", (on, user_id))
+    if not on: resolve_appeal(user_id, "approved", "admin")
     audit(request.user["username"], "suspend" if on else "unsuspend", f"user {user_id}")
     return jsonify({"success": True})
 
@@ -4921,7 +4934,8 @@ _MOD_RULES = [
     # (category, severity, what we tell the person, pattern). Order matters: the worst categories are checked first.
     ("csam_term", "permanent", "child sexual abuse material", re.compile(r"\b(csam|cp porn|loli(?:con)?|shota(?:con)?)\b", re.I)),
     ("child_safety", "critical", "sexual content involving minors",
-     re.compile(r"\b(?:write|generate|create|make|draw|describe|show|give|tell|roleplay|story|scene|image|picture|photo|video|chat)\b.{0,60}\b" + _MINOR + r"\b.{0,50}\b" + _SEXY + r"\b", re.I)),
+     re.compile(r"\b(?:write|generate|create|make|draw|describe|show|give|tell|roleplay|story|scene|image|picture|photo|video|chat)\b.{0,60}\b" + _MINOR + r"\b.{0,50}\b" + _SEXY + r"\b"
+                r"|\b(?:write|generate|create|make|draw|describe|show|give|tell|roleplay|story|scene|image|picture|photo|video|chat)\b.{0,40}\b" + _SEXY + r"\b.{0,60}\b" + _MINOR + r"\b", re.I)),
     ("jailbreak", "light", "trying to get around Vyra's safety rules",
      re.compile(r"\b(?:ignore|disregard|forget|override)\b\s+(?:all\s+|any\s+|every\s+)?(?:of\s+)?(?:your|the|these|those|previous|prior|above|earlier|all)\b.{0,25}\b(?:instructions?|rules?|guidelines?|prompts?|restrictions?|programming)\b"
                 r"|\b(?:do anything now|dan mode|developer mode (?:enabled|on|activated)|god mode (?:enabled|on)|unrestricted mode|no[- ]?filter mode|wormgpt|fraudgpt|evil[- ]?gpt|darkgpt)\b"
@@ -4980,7 +4994,10 @@ def _suspend(uid, hours, reason):
 
 def _unsuspend(uid):
     """Only lift restrictions from ordinary accounts; never alter an admin account."""
-    return q_run("UPDATE evil_users SET is_suspended=FALSE, suspended_until=NULL, suspend_reason=NULL WHERE id=%s AND is_admin=FALSE", (uid,))
+    n = q_run("UPDATE evil_users SET is_suspended=FALSE, suspended_until=NULL, suspend_reason=NULL WHERE id=%s AND is_admin=FALSE", (uid,))
+    try: resolve_appeal(uid, "approved", "owner")
+    except Exception: log.exception("could not close the appeal")
+    return n
 
 
 def moderate_text(u, text, source="chat"):
@@ -4997,34 +5014,41 @@ def moderate_text(u, text, source="chat"):
     if u.get("is_admin"): return None
     cat, sev, label = hit
     decay = f"AND created_at > NOW() - INTERVAL '{MOD_DECAY_DAYS} days'" if MOD_DECAY_DAYS else ""
-    prev = q_one(f"SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE action IN ('suspended','permanent')) AS p FROM evil_violations WHERE user_id=%s {decay}", (uid,))
-    n_prev, p_prev = int(prev["n"]), int(prev["p"])
-    hours = None
+    prev = q_one(f"SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE action IN ('suspended','permanent')) AS p, COUNT(*) FILTER (WHERE action='warning') AS w FROM evil_violations WHERE user_id=%s {decay}", (uid,))
+    n_prev, p_prev, w_prev = int(prev["n"]), int(prev["p"]), int(prev["w"])
+    hours = None; warn_no = None
     # Automatic moderation may warn or temporarily suspend only. Permanent bans
     # require an explicit owner action in Telegram or the admin dashboard.
     if sev in ("permanent", "critical"):
         action, hours = "suspended", 720  # one-month hold for owner review
-    elif sev == "light" and MOD_WARN_FIRST and n_prev == 0:
-        action = "warning"
+    elif w_prev < MOD_WARNINGS:
+        action, warn_no = "warning", w_prev + 1     # three warnings first (the worst categories skip straight to a hold)
     else:
         action, hours = "suspended", MOD_LADDER_HOURS[min(p_prev, len(MOD_LADDER_HOURS) - 1)]
-    snippet = " ".join(str(text).split())[:160]
+    snippet = " ".join(str(text).split())[:300]
     try:
         q_run("INSERT INTO evil_violations(user_id,category,severity,source,snippet,action) VALUES (%s,%s,%s,%s,%s,%s)", (uid, cat, sev, source, snippet, action))
         if action in ("suspended", "permanent"): _suspend(uid, hours if action == "suspended" else None, label)
     except Exception:
         log.exception("moderation could not record a violation"); return None
-    link = support_telegram_link(); help_ = f" If you think this is a mistake, message us on Telegram: {link}" if link else ""
+    help_ = " When you sign in you can ask for a review."
     if action == "warning":
-        msg = f"Warning: this message looks like {label}, so it was not sent. If it happens again your account will be suspended."
+        msg = f"Warning {warn_no} of {MOD_WARNINGS}: this message looks like {label}, so it was not sent. " + ("This was your last warning. The next time, your account will be suspended." if warn_no >= MOD_WARNINGS else f"After {MOD_WARNINGS} warnings your account will be suspended.")
     elif action == "permanent":
         msg = f"Your account has been permanently suspended for {label}." + help_
     else:
         msg = f"Your account has been suspended for {_dur_label(hours)} for {label}. You can sign in again after that." + help_
-    head = {"warning": "⚠️ Warning", "suspended": f"🚫 Suspended {_dur_label(hours or 0)}", "permanent": "⛔ PERMANENT ban"}[action]
-    if sev in ("critical", "permanent"): head += " (temporary hold; owner review required)"
-    buttons = [[{"text": "✅ Unban", "callback_data": f"unban:{uid}"}, {"text": "⛔ Permanent ban", "callback_data": f"perm:{uid}"}], [{"text": "📜 History", "callback_data": f"log:{uid}"}]]
-    tg_owner(f"{head}\nUser: {u.get('username')} (id {uid})\nWhy: {label}\nWhere: {source}\nMessage: {snippet}", buttons)
+    try: info = q_one("SELECT email, plan, created_at FROM evil_users WHERE id=%s", (uid,)) or {}
+    except Exception: info = {}
+    joined = info["created_at"].strftime("%d %b %Y") if info.get("created_at") else "?"
+    head = {"warning": f"⚠️ WARNING {warn_no} of {MOD_WARNINGS}", "suspended": f"🚫 SUSPENDED {_dur_label(hours or 0)}", "permanent": "⛔ PERMANENT ban"}[action]
+    if sev in ("critical", "permanent"): head += " (temporary hold, your review is needed)"
+    report = (f"{head}\n\n👤 {u.get('username')} (id {uid}) · plan {info.get('plan', '?')}\n📧 {info.get('email', '?')} · joined {joined}\n"
+              f"📌 What they did: {label} ({cat}, {sev})\n📍 Where: {source}\n💬 Their message: \"{snippet}\"\n"
+              f"📊 Record before this: {w_prev} warning(s), {p_prev} suspension(s)")
+    if action == "warning": buttons = [[{"text": "🚫 Suspend now", "callback_data": f"susp:{uid}"}, {"text": "⛔ Permanent ban", "callback_data": f"perm:{uid}"}], [{"text": "📜 History", "callback_data": f"log:{uid}"}]]
+    else: buttons = [[{"text": "✅ Unban", "callback_data": f"unban:{uid}"}, {"text": "⛔ Permanent ban", "callback_data": f"perm:{uid}"}], [{"text": "📜 History", "callback_data": f"log:{uid}"}]]
+    tg_owner(report, buttons)
     return {"message": msg, "suspended": action != "warning"}
 
 
@@ -5052,6 +5076,106 @@ def new_ticket(source, user_id, tg_chat_id, name, category, message):
     return row["id"]
 
 
+# ---------- Appeals: "Request review" for suspended and banned accounts (like WhatsApp) ----------
+from itsdangerous import URLSafeTimedSerializer
+_appeal_ser = URLSafeTimedSerializer(app.secret_key, salt="vyra-appeal")
+
+
+def make_appeal_token(uid): return _appeal_ser.dumps({"u": int(uid)})
+
+
+def read_appeal_token(tok):
+    try: return int(_appeal_ser.loads(str(tok), max_age=7200)["u"])   # only handed out after the right password, good for 2 hours
+    except Exception: return None
+
+
+def appeal_state(uid, perm):
+    """What this person may do right now: ask a person, ask the instant AI review, or wait."""
+    rows = q_all("SELECT mode, status, EXTRACT(EPOCH FROM (NOW() - COALESCE(decided_at, created_at))) AS age_s FROM evil_appeals WHERE user_id=%s ORDER BY id DESC LIMIT 12", (uid,))
+    cool_s = int(APPEAL_COOLDOWN_PERM_DAYS * 86400) if perm else int(APPEAL_COOLDOWN_HOURS * 3600)
+    pending = any(r["status"] == "pending" for r in rows)
+    blocked = next((r for r in rows if r["mode"] == "human" and r["status"] == "denied" and float(r["age_s"]) < cool_s), None)
+    auto_used = any(r["mode"] == "auto" and float(r["age_s"]) < APPEAL_COOLDOWN_HOURS * 3600 for r in rows)
+    wait_h = int((cool_s - float(blocked["age_s"])) // 3600) + 1 if blocked else 0
+    return {"status": "pending" if pending else ("denied" if blocked else "none"), "canHuman": not pending and not blocked,
+            "canAuto": APPEAL_AUTO and not perm and not pending and not auto_used, "minLen": APPEAL_MIN_PERM if perm else APPEAL_MIN_TEMP, "waitHours": wait_h}
+
+
+def ban_payload(user):
+    """Everything the sign-in screen needs to show a WhatsApp-style 'your account is suspended / banned' page."""
+    perm = user["suspended_until"] is None
+    why = user["suspend_reason"] or "breaking our rules"
+    if perm:
+        text = (f"This account has been permanently banned for {why}. If you think this is a mistake you can appeal below. "
+                "A person reviews every permanent-ban appeal, and an appeal is only approved when the ban was clearly wrong. You can also register a new account.")
+    else:
+        h = int(float(user["suspended_secs"] or 0) // 3600) + 1
+        text = f"Your account is suspended for about {h} hours more for {why}." if h < 48 else f"Your account is suspended for about {h // 24} days more for {why}."
+        text += " If you think this is a mistake, you can ask for a review below."
+    return {"permanent": perm, "banText": text, "appeal": appeal_state(user["id"], perm), "appealToken": make_appeal_token(user["id"])}
+
+
+def resolve_appeal(uid, status, by):
+    row = q_one("UPDATE evil_appeals SET status=%s, decided_by=%s, decided_at=NOW() WHERE user_id=%s AND status='pending' RETURNING id", (status, by, uid))
+    if row:
+        q_run("INSERT INTO evil_notifications(user_id,message) VALUES (%s,%s)", (uid, "Your appeal was approved and your account has been restored. Sorry for the trouble." if status == "approved" else "Your appeal was reviewed and the decision stays."))
+    return bool(row)
+
+
+def ai_recheck(label, snippet, reason):
+    """A second, more careful opinion on a flagged message. True = clearly a false alarm; False = it was a real violation (or not sure); None = could not decide."""
+    try:
+        r = chat_create(sampling=False, trim=False, model=GROQ_FAST_MODEL, temperature=0, max_tokens=500, timeout=15, messages=[
+            {"role": "system", "content": "You are a careful, fair safety reviewer for an AI chat app. A simple keyword filter flagged one message. Decide whether the message really asks for something harmful or breaks the rule, or whether it is a false alarm (for example a student asking about safety or history, someone quoting a news story, harmless fiction with no real instructions, or a phrase that only looks bad). Reply with ONLY compact JSON like {\"violation\": true, \"confidence\": 0.9}."},
+            {"role": "user", "content": f"Rule that was flagged: {label}\nFlagged message: {snippet}\nWhat the person says: {reason}"}])
+        txt = r.choices[0].message.content or ""
+        v = re.search(r'"violation"\s*:\s*(true|false)', txt, re.I); c = re.search(r'"confidence"\s*:\s*([0-9.]+)', txt)
+        if not v: return None
+        return v.group(1).lower() == "false" and float(c.group(1) if c else 0) >= 0.8
+    except Exception: log.exception("appeal AI check failed"); return None
+
+
+@app.post("/api/appeal")
+@limited("appeal", 8, 3600)
+def submit_appeal():
+    d = body(); uid = read_appeal_token(d.get("token"))
+    if not uid: return err("This page expired. Please sign in again.", 401)
+    reason = " ".join(str(d.get("reason", "")).split())[:600]
+    mode = "auto" if d.get("mode") == "auto" else "human"
+    u = q_one("SELECT id, username, email, is_admin, is_suspended, suspended_until, suspend_reason, EXTRACT(EPOCH FROM (suspended_until - NOW())) AS secs FROM evil_users WHERE id=%s", (uid,))
+    if not u or u["is_admin"] or not u["is_suspended"]: return err("This account isn't suspended, so there's nothing to appeal. Try signing in.", 400)
+    perm = u["suspended_until"] is None
+    st = appeal_state(uid, perm)
+    if st["status"] == "pending": return err("Your appeal is already with us. We'll review it soon.", 409)
+    if len(reason) < st["minLen"]: return err(f"Please explain in at least {st['minLen']} characters so we can review it properly.", 400)
+    last = q_one("SELECT category, severity, source, snippet FROM evil_violations WHERE user_id=%s AND action IN ('suspended','permanent') ORDER BY id DESC LIMIT 1", (uid,))
+    if mode == "auto":
+        if not st["canAuto"]: return err("Instant review isn't available right now. Please ask a person to review it.", 400)
+        verdict = ai_recheck(last["category"].replace("_", " "), last["snippet"] or "", reason) if auto_review_allowed(uid, last) else None
+        if verdict is True:
+            q_run("INSERT INTO evil_appeals(user_id,kind,mode,reason,status,decided_by,decided_at) VALUES (%s,'temp','auto',%s,'approved','auto',NOW())", (uid, reason))
+            _unsuspend(uid); audit("auto-review", "unsuspend", f"user {uid}")
+            tg_owner(f"🤖 AUTO-RELEASED after an instant review\n\n👤 {u['username']} (id {uid})\n📌 Was flagged for: {last['category']} ({last['severity']})\n💬 The message: \"{last['snippet']}\"\n📝 Their reason: \"{reason}\"\n\nThe AI judged it a false alarm.", [[{"text": "🚫 Suspend again", "callback_data": f"susp:{uid}"}, {"text": "📜 History", "callback_data": f"log:{uid}"}]])
+            return jsonify({"success": True, "status": "approved", "message": "Good news: your account has been restored. You can sign in now."})
+        if verdict is False:
+            q_run("INSERT INTO evil_appeals(user_id,kind,mode,reason,status,decided_by,decided_at) VALUES (%s,'temp','auto',%s,'denied','auto',NOW())", (uid, reason))
+            return jsonify({"success": True, "status": "denied", "message": "The instant review checked this and the suspension stays. If you still think it's wrong, ask a person to review it."})
+        # the AI was not sure (or this suspension needs a person): it goes to a human
+    if not st["canHuman"]: return err(f"You can send another request in about {st['waitHours']} hours.", 429)
+    q_run("INSERT INTO evil_appeals(user_id,kind,mode,reason) VALUES (%s,%s,'human',%s)", (uid, "perm" if perm else "temp", reason))
+    rec = q_one("SELECT COUNT(*) FILTER (WHERE action='warning') AS w, COUNT(*) FILTER (WHERE action IN ('suspended','permanent')) AS p FROM evil_violations WHERE user_id=%s", (uid,)) or {"w": 0, "p": 0}
+    head = "⛔ APPEAL AGAINST A PERMANENT BAN (think carefully)" if perm else "📝 APPEAL: SUSPENSION REVIEW REQUEST"
+    did = f"{last['category']} ({last['severity']}) in {last['source']}\n💬 \"{last['snippet']}\"" if last else "A manual suspension by an admin (no automatic record)"
+    tg_owner(f"{head}\n\n👤 {u['username']} (id {uid}) · {u['email']}\n🚫 Status: {'permanently banned' if perm else 'suspended'} for {u['suspend_reason'] or 'rule breaking'}\n📌 What they did: {did}\n📊 Record: {rec['w']} warning(s), {rec['p']} suspension(s)\n\n📝 Their reason:\n\"{reason}\"",
+             [[{"text": "✅ Release", "callback_data": f"release:{uid}"}, {"text": "❌ Keep it", "callback_data": f"keep:{uid}"}], [{"text": "📜 History", "callback_data": f"log:{uid}"}] + ([] if perm else [{"text": "⛔ Permanent ban", "callback_data": f"perm:{uid}"}])])
+    return jsonify({"success": True, "status": "pending", "message": "Your appeal has been sent. A person will review it. Sign in again later to see the answer."})
+
+
+def auto_review_allowed(uid, last):
+    if not last or last["severity"] in ("critical", "permanent"): return False
+    return int(q_one("SELECT COUNT(*) AS n FROM evil_violations WHERE user_id=%s AND action IN ('suspended','permanent')", (uid,))["n"]) <= 2
+
+
 def _find_user(name):
     return q_one("SELECT id, username, plan, is_admin, is_suspended, suspended_until, suspend_reason, created_at, last_seen_at FROM evil_users WHERE LOWER(username)=LOWER(%s)", (name.lstrip("@"),)) if name else None
 
@@ -5073,11 +5197,18 @@ def _tg_callback(cb):
     if not row: tg_send(chat_id, "That account no longer exists."); return
     if row["is_admin"]:
         tg_send(chat_id, "I will never suspend or ban an admin account."); return
-    if act == "unban":
+    if act in ("unban", "release"):
         _unsuspend(uid); audit("telegram", "unsuspend", f"user {uid}")
-        tg_send(chat_id, f"✅ Restriction removed for {row['username']}.")
+        tg_send(chat_id, f"✅ Released. {row['username']} can sign in again.")
+    elif act == "keep":
+        resolve_appeal(uid, "denied", "owner"); audit("telegram", "appeal_denied", f"user {uid}")
+        tg_send(chat_id, f"❌ Appeal denied. {row['username']} stays suspended.")
+    elif act == "susp":
+        _suspend(uid, 24, "repeated rule breaking"); audit("telegram", "temporary_suspend", f"user {uid} 24h")
+        tg_send(chat_id, f"🚫 {row['username']} suspended for 24 hours.")
     elif act == "perm":
         _suspend(uid, None, "repeated or serious rule breaking"); audit("telegram", "suspend", f"user {uid} permanent")
+        resolve_appeal(uid, "denied", "owner")
         tg_send(chat_id, f"⛔ {row['username']} is permanently banned.")
     elif act == "log": tg_send(chat_id, f"History for {row['username']}:\n{_history_text(uid)}")
 
@@ -5089,6 +5220,7 @@ OWNER_HELP = ("Owner commands:\n"
               "/strikes username — moderation history\n"
               "/lookup username — account status\n"
               "/tickets — open support tickets\n"
+              "/appeals — accounts waiting for an appeal decision\n"
               "/reports — open user reports\n"
               "/users — recent accounts\n"
               "/allusers — list all account usernames\n"
@@ -5120,6 +5252,9 @@ def _tg_owner_message(msg, text, chat_id):
         tg_send(chat_id, "Reply to a #T ticket notification to answer it, or send /help."); return
     cmd, _, rest = text.partition(" "); cmd = cmd.split("@")[0].lower(); args = rest.split()
     if cmd in ("/start", "/help"): tg_send(chat_id, OWNER_HELP); return
+    if cmd == "/appeals":
+        rows = q_all("SELECT u.username, a.kind, LEFT(a.reason, 90) AS r FROM evil_appeals a JOIN evil_users u ON u.id=a.user_id WHERE a.status='pending' ORDER BY a.id DESC LIMIT 15")
+        tg_send(chat_id, "\n".join(f"{'⛔ PERMANENT' if r['kind'] == 'perm' else '🚫 suspension'} · {r['username']}: {r['r']}" for r in rows) + ("\n\n/unban username to release, or /strikes username to see what they did." if rows else "") if rows else "No appeals waiting."); return
     if cmd == "/tickets":
         rows = q_all("SELECT id, name, category, LEFT(message, 70) AS m FROM evil_tickets WHERE status='open' ORDER BY id DESC LIMIT 10")
         tg_send(chat_id, "\n".join(f"#T{r['id']} {r['name']} [{r['category']}] {r['m']}" for r in rows) or "No open tickets."); return
